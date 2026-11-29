@@ -222,6 +222,15 @@ describe('a chronic slip and its later fills', () => {
     expect(read(withMorning, '2026-10-01').find((row) => row.id === 'fill-2')?.isInactive).toBe(true)
   })
 
+  it('gives every drug written with a slip its fills, whichever order they are read in', () => {
+    const plain = (id: string, text: string) => ({ ...structuredClone(hospital), id, courseOfTherapyType: undefined,
+      medicationCodeableConcept: { text }, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })
+    const [a, b] = [plain('drug-a', '合成甲藥'), plain('drug-b', '合成乙藥')]
+    for (const resources of [[visit, a, b, hospital], [visit, hospital, a, b]]) {
+      expect(inUse(resources, '2026-11-23').sort()).toEqual(['drug-a', 'drug-b', 'hospital'])
+    }
+  })
+
   it('keeps a short acute order of the same drug at the same hospital as its own prescription', () => {
     const acuteSame = { ...structuredClone(hospital), id: 'acute-same', authoredOn: '2026-09-10', courseOfTherapyType: { coding: [{ code: 'acute' }] },
       dispenseRequest: { expectedSupplyDuration: { value: 7, code: 'd' }, numberOfRepeatsAllowed: 0 } }
