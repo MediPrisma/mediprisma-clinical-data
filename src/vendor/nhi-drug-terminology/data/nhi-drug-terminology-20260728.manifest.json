@@ -1,0 +1,22 @@
+{
+  "snapshotId": "nhi-drug-terminology-20260728",
+  "schemaVersion": "nhi-drug-terminology-snapshot-v1",
+  "sourceDatasetId": "23715",
+  "sourceDatasetUrl": "https://data.gov.tw/dataset/23715",
+  "sourceResourceId": "A21030000I-E41001-001",
+  "sourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-E41001-001",
+  "sourceUpdatedDate": "2026-07-28",
+  "generatedAt": "2026-07-29T13:49:00Z",
+  "sourceSha256": "d41cf7bf91ca1d6997ac751601548f68226a8326452aa5d8befd725e3a8d0158",
+  "canonicalSha256": "a07730083d442afbcce16974f0e7ab9ff210bc914f9eda5a2f40b9452bfd524b",
+  "sourceRowCount": 224553,
+  "acceptedSourceRowCount": 224553,
+  "rejectedSourceRowCount": 0,
+  "semanticRecordCount": 45177,
+  "drugCodeCount": 45175,
+  "atcRecordCount": 42705,
+  "atcLabelCount": 40963,
+  "earliestEffectiveDate": "1995-03-01",
+  "latestCoveredDate": "2026-07-28",
+  "license": "https://data.gov.tw/license"
+}
