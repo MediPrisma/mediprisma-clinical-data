@@ -1,6 +1,5 @@
 // Pairs a VGH hospital order with its MediCloud copy of the same prescription and merges a confirmed
-// pair into one record. Moved from 醫析 (src/infrastructure/fhir/services/medication-reconciliation.ts)
-// in three PRs; until the last one, the helpers below have no caller yet.
+// pair into one record. Moved from 醫析 (src/infrastructure/fhir/services/medication-reconciliation.ts).
 import { isVghtpeSource, isMedcloudSource, isNhiDrugCodeSystem, sourceSelfPurchase, hasExplicitChronicNote, hasCloudCoverageDerivedStatus } from './source'
 import { hospitalProductMatchesKnowledge, hospitalProductMayMatchKnowledge, hospitalProductMayMatchConcept } from './hospital-medication-product-match'
 import { sharedPrescriptionIdentifier, conflictingSourceIdentifier, SOURCE_EVIDENCE_FIELDS } from './source-record-comparison'
@@ -173,4 +172,230 @@ function union(left: any[] = [], right: any[] = []): any[] {
     seen.add(key)
     return true
   })
+}
+
+/** Same canonical visit, prescription day and patient, with an exact NHI
+ * product code or a verified complete product-name match to cloud knowledge;
+ * or, for a hospital order the VGH medication index identifies, the same day's
+ * 臺北榮總 cloud order filed under a code of that identity.
+ * Requires a unique cross-source match and no conflicting order facts.
+ * Ingredient/name similarity alone never establishes that orders are copies.
+ * Raw source Bundles are retained by LocalBundleService; only its cloned graph
+ * is reconciled, with source references recorded on the representative order.
+ */
+export function reconcileMedicationRequests(resources: Resource[]): Resource[] {
+  for (const order of resources) {
+    if (order.resourceType === 'MedicationRequest' && isVghtpeSource(order)
+      && !order.courseOfTherapyType && hasExplicitChronicNote(order)) {
+      order.courseOfTherapyType = { coding: [{
+        system: 'http://terminology.hl7.org/CodeSystem/medicationrequest-course-of-therapy', code: 'continuous',
+      }] }
+    }
+  }
+  const medications = new Map(resources.filter((resource) => resource.resourceType === 'Medication')
+    .map((resource) => [`Medication/${resource.id}`, resource]))
+  const knowledge = new Map(resources.filter((resource) => resource.resourceType === 'MedicationKnowledge')
+    .map((resource) => [`MedicationKnowledge/${resource.id}`, resource]))
+  const encounters = new Map(resources.filter((resource) => resource.resourceType === 'Encounter')
+    .map((resource) => [`Encounter/${resource.id}`, resource]))
+  const vghDisplay = (display: unknown) => /^(?:臺|台)北榮(?:總|民總醫院)(?:[;；\s]|$)/.test(String(display ?? '').trim())
+  const visitKey = (visit: Resource) => visit._sourceRecordComparison?.references?.join('|') ?? `Encounter/${visit.id}`
+  const outpatientDay = (order: Resource) => {
+    if (order.resourceType !== 'MedicationRequest' || !order.subject?.reference) return undefined
+    if (order.meta?.tag?.some((tag: any) => tag.system === SOURCE_MODULE && String(tag.code).toUpperCase() === 'IMUE0120')) return undefined
+    // A later 慢連箋 fill carries the visit's date but is not the visit's order.
+    if (medicationRefillDispenseDay(order)) return undefined
+    const visit = encounters.get(order.encounter?.reference)
+    if (visit?.class?.code && visit.class.code !== 'AMB') return undefined
+    return typeof order.authoredOn === 'string' ? medicationClinicalDay(order.authoredOn) : undefined
+  }
+  const drug = (order: Resource) => {
+    const reference = order.medicationReference?.reference
+    const concept = order.medicationCodeableConcept ?? (reference?.startsWith('#')
+      ? order.contained?.find((resource: Resource) => resource.resourceType === 'Medication' && resource.id === reference.slice(1))?.code
+      : medications.get(reference)?.code)
+    const codes = [...new Set((concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding.system) && coding.code)
+      .map((coding: any) => String(coding.code).trim().toUpperCase()))] as string[]
+    return { concept, codes }
+  }
+  const identity = (order: Resource) => {
+    const day = outpatientDay(order)
+    if (!day) return undefined
+    const { concept, codes } = drug(order)
+    const visit = encounters.get(order.encounter?.reference)
+    let contextVisit = visit ? visitKey(visit) : order.encounter?.reference
+    const inferred = !order.encounter?.reference || !!order._encounterInferred
+    if (inferred) {
+      // A unique day/facility context may suggest comparison, but is never
+      // written as a source Encounter reference or used for confirmed removal.
+      if (!vghDisplay(order.requester?.display) && !(isVghtpeSource(order) && !order.requester?.display)) return undefined
+      const possible = new Set([...encounters.values()].filter(candidate => candidate.class?.code === 'AMB'
+        && candidate.subject?.reference === order.subject.reference
+        && medicationClinicalDay(candidate.period?.start) === day
+        && vghDisplay(candidate.serviceProvider?.display)
+        && !['cancelled', 'entered-in-error', 'planned'].includes(candidate.status)).map(visitKey))
+      if (possible.size !== 1) return undefined
+      contextVisit = [...possible][0]
+    }
+    return day && contextVisit ? { context: JSON.stringify([order.subject.reference, contextVisit, day]), codes, concept, inferred,
+      visitUnconfirmed: !!visit?._sourceRecordComparison && visit._sourceRecordComparison.status !== 'confirmed',
+      visitCodingConflict: visit?._sourceRecordComparison?.warnings?.includes('diagnosis-coding-systems-differ') } : undefined
+  }
+  const keyed = resources.map((order) => ({ order, key: identity(order) })).filter((entry) => entry.key)
+  const hospital = keyed.filter(({ order }) => isVghtpeSource(order))
+  const cloud = keyed.filter(({ order }) => isMedcloudSource(order) && !isVghtpeSource(order))
+  const candidates = new Map<Resource, Resource[]>()
+  const verifiedPairs = new Map<Resource, Set<Resource>>()
+  const conflictingPairs = new Map<Resource, Set<Resource>>()
+  for (const { order, key } of hospital) {
+    const matches = cloud.filter((other) => {
+      if (!key || !other.key || other.key.context !== key.context
+        || sourceSelfPurchase(order) === true || sourceSelfPurchase(other.order) === true
+        || conflictingSourceIdentifier(order, other.order)) return false
+      if (hasConflict(order, other.order)) {
+        const conflicts = conflictingPairs.get(order) ?? new Set<Resource>()
+        conflicts.add(other.order); conflictingPairs.set(order, conflicts)
+      }
+      if (key.codes.length === 1 && other.key.codes.length === 1) {
+        if (key.codes[0] !== other.key.codes[0]) return false
+        const verified = verifiedPairs.get(order) ?? new Set<Resource>()
+        verified.add(other.order); verifiedPairs.set(order, verified)
+        return true
+      }
+      // Only a genuinely uncoded hospital product may use the name path. A
+      // conflicting/ambiguous source code must never be bypassed by its name.
+      if (key.codes.length || other.key.codes.length !== 1) return false
+      const linked = (other.order.supportingInformation ?? []).map((reference: any) => knowledge.get(reference.reference))
+        .filter(Boolean) as Resource[]
+      if (!linked.length) return hospitalProductMayMatchConcept(key.concept, other.key.concept)
+      if (linked.length !== 1) return false
+      if (hospitalProductMatchesKnowledge(key.concept, String(other.key.codes[0]), linked[0])) {
+        const verified = verifiedPairs.get(order) ?? new Set<Resource>()
+        verified.add(other.order); verifiedPairs.set(order, verified)
+        return true
+      }
+      return hospitalProductMayMatchKnowledge(key.concept, String(other.key.codes[0]), linked[0])
+    }).map((other) => other.order)
+    candidates.set(order, matches)
+  }
+  // A hospital order whose recorded name the VGH medication index resolves to
+  // one drug identity pairs with the same patient's same-day 臺北榮總
+  // MediCloud order whose code is in that identity (#398): the claim filed
+  // for the order says which product it was. No shared order number or
+  // confirmed visit link is needed. Another strength or package is another
+  // code; more than one partner on either side keeps every row.
+  const identityPairs = new Map<Resource, Set<Resource>>()
+  const vghCloud = resources.filter(order => order.resourceType === 'MedicationRequest' && isMedcloudSource(order) && !isVghtpeSource(order)
+    && (vghDisplay(order.requester?.display) || vghDisplay(encounters.get(order.encounter?.reference)?.serviceProvider?.display)))
+    .map(order => ({ order, day: outpatientDay(order), codes: drug(order).codes }))
+    .filter(({ order, day, codes }) => day && codes.length === 1 && sourceSelfPurchase(order) !== true)
+  for (const order of resources) {
+    const codes = order.resourceType === 'MedicationRequest' && isVghtpeSource(order) ? vghtpeMedicationIdentityCodes(order) : undefined
+    const day = codes && outpatientDay(order)
+    if (!codes || !day || sourceSelfPurchase(order) === true) continue
+    const matches = vghCloud.filter(other => other.day === day && codes.has(other.codes[0])
+      && other.order.subject?.reference === order.subject.reference && !conflictingSourceIdentifier(order, other.order))
+      .map(other => other.order)
+    if (!matches.length) continue
+    identityPairs.set(order, new Set(matches))
+    candidates.set(order, [...new Set([...(candidates.get(order) ?? []), ...matches])])
+    for (const other of matches) {
+      verifiedPairs.set(order, (verifiedPairs.get(order) ?? new Set<Resource>()).add(other))
+      if (hasConflict(order, other)) conflictingPairs.set(order, (conflictingPairs.get(order) ?? new Set<Resource>()).add(other))
+    }
+  }
+  const aliases = new Map<string, string>()
+  const removed = new Set<Resource>()
+  const handled = new Set<Resource>()
+  for (const [order, matches] of candidates) {
+    if (!matches.length || handled.has(order)) continue
+    const hospitalGroup = new Set<Resource>([order]), cloudGroup = new Set<Resource>()
+    const queue = [order]
+    for (let index = 0; index < queue.length; index++) {
+      for (const possible of candidates.get(queue[index]) ?? []) {
+        cloudGroup.add(possible)
+        for (const [otherHospital, otherMatches] of candidates) {
+          if (!hospitalGroup.has(otherHospital) && otherMatches.includes(possible)) {
+            hospitalGroup.add(otherHospital); queue.push(otherHospital)
+          }
+        }
+      }
+    }
+    const group = [...hospitalGroup, ...cloudGroup]
+    group.forEach(member => handled.add(member))
+    const other = matches[0]
+    const unique = hospitalGroup.size === 1 && cloudGroup.size === 1
+    const contextInferred = group.some(member => identity(member)?.inferred || identity(member)?.visitUnconfirmed)
+    const visitCodingConflict = group.some(member => identity(member)?.visitCodingConflict)
+    const cloudMembers = [...cloudGroup]
+    const factsConflict = [...hospitalGroup].some(member => cloudMembers.some(partner => conflictingPairs.get(member)?.has(partner)))
+      // An incomplete hospital record must not make two contradictory cloud
+      // regimens look like compatible copies of each other.
+      || cloudMembers.some((member, index) => cloudMembers.slice(index + 1).some(partner => hasConflict(member, partner)))
+    const confirmed = unique && verifiedPairs.get(order)?.has(other) && !factsConflict
+      && (identityPairs.get(order)?.has(other) || sharedPrescriptionIdentifier(order, other) && !contextInferred && !visitCodingConflict)
+    const statusConflict = !confirmed && [...hospitalGroup].some(member => ['cancelled', 'stopped', 'entered-in-error', 'on-hold'].includes(member.status))
+      && [...cloudGroup].some(member => ['active', 'unknown'].includes(member.status || 'unknown'))
+    const warnings = [...(contextInferred && !confirmed ? ['encounter-link-unconfirmed'] : []), ...(factsConflict ? ['source-facts-differ'] : []), ...(statusConflict ? ['source-status-conflict'] : [])]
+    const comparison = { status: confirmed ? 'confirmed' : unique ? 'candidate' : 'ambiguous',
+      references: group.map(member => `MedicationRequest/${member.id}`),
+      sourceStatuses: group.map(member => ({ reference: `MedicationRequest/${member.id}`, origin: isVghtpeSource(member) ? 'hospital' : 'medcloud',
+        status: member.status || 'unknown', basis: hasCloudCoverageDerivedStatus(member) ? 'coverage-estimate' : 'source-status' })),
+      ...(warnings.length ? { warnings } : {}),
+    }
+    group.forEach(member => { member._sourceRecordComparison = comparison })
+    if (!confirmed) continue
+    // Retain both original regimens for source inspection even when fields
+    // are filled from the complementary source on the canonical order.
+    order._sourcePrescriptionRecords = [order, other].map((source) => {
+      const { _sourceRecordComparison, _sourcePrescriptionRecords, ...record } = source
+      return cloneSource({ ...record, _resolvedMedicationCodeableConcept: drug(source).concept })
+    })
+    if ((!order.status || order.status === 'unknown') && other.status && other.status !== 'unknown') order.status = other.status
+    if (!order.intent && other.intent) order.intent = other.intent
+    // A confirmed source pair can carry the cloud's actually recorded drug
+    // code. This is source union, never a code inferred from a hospital name.
+    const hospitalConcept = drug(order).concept
+    const cloudConcept = drug(other).concept
+    if (hospitalConcept && cloudConcept) {
+      order.medicationCodeableConcept = { ...hospitalConcept, coding: union(hospitalConcept.coding, cloudConcept.coding) }
+      delete order.medicationReference
+    }
+    aliases.set(`MedicationRequest/${other.id}`, `MedicationRequest/${order.id}`)
+    removed.add(other)
+    order._reconciledSourceReferences = union(order._reconciledSourceReferences,
+      [`MedicationRequest/${order.id}`, `MedicationRequest/${other.id}`])
+    for (const field of ['extension', 'note', 'identifier', 'supportingInformation', 'reasonCode']) {
+      if (other[field]?.length) order[field] = union(order[field], other[field])
+    }
+    if (!order.requester && other.requester) order.requester = other.requester
+    if (other.dispenseRequest) {
+      const preferred = order.dispenseRequest
+      order.dispenseRequest = { ...other.dispenseRequest, ...preferred }
+      for (const field of ['quantity', 'expectedSupplyDuration', 'validityPeriod']) {
+        if (other.dispenseRequest[field] && preferred?.[field]) {
+          order.dispenseRequest[field] = { ...other.dispenseRequest[field], ...preferred[field] }
+        }
+      }
+    }
+    if (!order.courseOfTherapyType && other.courseOfTherapyType) order.courseOfTherapyType = other.courseOfTherapyType
+    if (!order.dosageInstruction?.length && other.dosageInstruction?.length) {
+      order.dosageInstruction = cloneSource(other.dosageInstruction)
+    } else if (order.dosageInstruction?.length === 1 && other.dosageInstruction?.length === 1) {
+      const preferred = order.dosageInstruction[0], supplement = other.dosageInstruction[0]
+      for (const field of ['route', 'timing', 'doseAndRate', 'asNeededBoolean', 'asNeededCodeableConcept', 'site', 'method',
+        'additionalInstruction', 'patientInstruction', 'maxDosePerAdministration', 'maxDosePerLifetime', 'maxDosePerPeriod']) {
+        if (!hasValue(preferred[field]) && hasValue(supplement[field])) preferred[field] = cloneSource(supplement[field])
+      }
+    }
+  }
+  if (!removed.size) return resources
+  const rewrite = (value: any): void => {
+    if (!value || typeof value !== 'object') return
+    if (typeof value.reference === 'string' && aliases.has(value.reference)) value.reference = aliases.get(value.reference)
+    for (const [key, child] of Object.entries(value)) if (!SOURCE_EVIDENCE_FIELDS.has(key)) rewrite(child)
+  }
+  const result = resources.filter((resource) => !removed.has(resource))
+  result.filter(resource => resource.resourceType !== 'Provenance').forEach(rewrite)
+  return result
 }
