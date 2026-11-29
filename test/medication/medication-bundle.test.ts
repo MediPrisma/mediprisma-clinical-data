@@ -239,4 +239,14 @@ describe('a chronic slip and its later fills', () => {
       dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 0 } }
     expect(inUse([visit, hospital, once], '2026-09-29')).toEqual(['hospital'])
   })
+
+  it("links a later fill to its own hospital's slip when two hospitals wrote the same drug that day, in either order", () => {
+    const icd = (code: string) => [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }]
+    const first = { ...structuredClone(slip), id: 'first', meta: cloud, encounter: { reference: 'Encounter/first' }, requester: { display: '合成甲醫院' }, reasonCode: icd('I10') }
+    const second = { ...structuredClone(slip), id: 'second', meta: cloud, encounter: { reference: 'Encounter/second' }, requester: { display: '合成乙醫院' }, reasonCode: icd('E11.9') }
+    const later = { ...structuredClone(second), id: 'second-fill', extension: [{ url: REFILL_DAY, valueString: '2026-09-15' }] }
+    for (const resources of [[first, second, later], [second, first, later]]) {
+      expect(inUse(resources, '2026-09-20').sort()).toEqual(['first', 'second-fill'])
+    }
+  })
 })

@@ -149,7 +149,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       continue
     }
     const chain = chains.find(({ head, steps, slipEnd, diagnoses }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
-      && (fill.refillOf ? fill.refillOf === head.written
+      && (fill.refillOf ? fill.refillOf === head.written && mayFill(head, fill, diagnoses)
         // Only a slip's drug has later fills; any other record is its own prescription.
         : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill, diagnoses)))
     if (!chain) {
