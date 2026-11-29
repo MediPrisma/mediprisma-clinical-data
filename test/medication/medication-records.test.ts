@@ -7,7 +7,7 @@ import {
   resolveMedicationReference,
   stampMedicationRequest,
 } from '../../src/medication/medication-records'
-import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment'
+import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment-snapshot'
 
 const visit = (id: string, start: string, provider: string) => ({ resourceType: 'Encounter', id, period: { start }, serviceProvider: { display: provider } })
 

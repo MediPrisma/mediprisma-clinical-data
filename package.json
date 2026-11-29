@@ -1,6 +1,6 @@
 {
   "name": "@mediprisma/clinical-data",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turns FHIR medication records into the medicines a patient is on and what each one is (no UI, no drug-interaction check)",
   "license": "Apache-2.0",
   "main": "dist/index.js",
@@ -13,6 +13,10 @@
     "./enrichment": {
       "types": "./dist/enrichment.d.ts",
       "default": "./dist/enrichment.js"
+    },
+    "./enrichment-rows": {
+      "types": "./dist/enrichment-rows.d.ts",
+      "default": "./dist/enrichment-rows.js"
     },
     "./nhi-drug-terminology": {
       "types": "./dist/vendor/nhi-drug-terminology/index.d.ts",
