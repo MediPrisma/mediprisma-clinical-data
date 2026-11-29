@@ -244,6 +244,15 @@ describe('a chronic slip and its later fills', () => {
     }
   })
 
+  it("links a pharmacy's later fill to the slip of the visit it names, when two hospitals wrote the drug that day", () => {
+    const first = { ...structuredClone(slip), id: 'first', meta: cloud, encounter: { reference: 'Encounter/first' }, requester: { display: '合成甲醫院' } }
+    const second = { ...structuredClone(slip), id: 'second', meta: cloud, encounter: { reference: 'Encounter/second' }, requester: { display: '合成乙醫院' } }
+    const later = { ...structuredClone(second), id: 'pharmacy-fill', requester: { display: '合成社區藥局' }, extension: [{ url: REFILL_DAY, valueString: '2026-09-29' }] }
+    for (const resources of [[first, second, later], [second, first, later]]) {
+      expect(inUse(resources, '2026-10-10').sort()).toEqual(['first', 'pharmacy-fill'])
+    }
+  })
+
   it('never lengthens a fill whose treatment end the source recorded', () => {
     const recorded = { ...fill('fill-2', '2026-09-20'), dosageInstruction: [{ timing: { repeat: { boundsPeriod: { end: '2026-10-01' } } } }] }
     const resources = [visit, hospital, cloudCopy, recorded, fill('fill-3', '2026-10-06')]
