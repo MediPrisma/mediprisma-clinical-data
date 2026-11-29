@@ -201,6 +201,8 @@ describe('a chronic slip and its later fills', () => {
     }
     expect(await read('A002589100', 'A011041100')).toEqual(['dispensed'])
     expect(await read('B024978414', 'A045062421')).toEqual(['dispensed', 'hospital'])
+    // B019425100 心多克持續錠 (CEDOCARD-RETARD) and B019740100 心多克錠, both ISOSORBIDE DINITRATE 20 MG 錠劑.
+    expect(await read('B019425100', 'B019740100')).toEqual(['dispensed', 'hospital'])
   })
 
   it('gives a self-paid drug recorded by name alone the slip it was written with, never a drug of another hospital that day', () => {
