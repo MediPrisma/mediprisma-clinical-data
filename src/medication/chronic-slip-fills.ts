@@ -161,7 +161,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     }
     const candidates = chains.filter(({ head, steps, slipEnd, diagnoses }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
-      && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf) && mayFill(head, fill, diagnoses)
+      // Its institution and diagnoses are checked against that slip, not the chain's first.
+      && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
         // Only a slip's drug has later fills; any other record is its own prescription.
         : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill, diagnoses)))
     // A fill from the institution that wrote a slip belongs to that slip before another sharing a diagnosis.

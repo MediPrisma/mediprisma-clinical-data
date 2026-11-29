@@ -303,4 +303,14 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-12-17')).toEqual(['renewal'])
     expect(inUse(resources, '2026-12-18')).toEqual(['renewal-fill'])
   })
+
+  it("checks another hospital's later fill against the diagnoses of the slip it names, a renewal included", () => {
+    const icd = (code: string) => [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }]
+    const first = { ...structuredClone(cloudCopy), id: 'first', reasonCode: icd('I10') }
+    const renewal = { ...structuredClone(cloudCopy), id: 'renewal', authoredOn: '2026-11-20', reasonCode: icd('E11.9') }
+    const elsewhere = (code: string) => ({ ...structuredClone(renewal), id: 'elsewhere-fill', encounter: { reference: 'Encounter/other' },
+      requester: { display: '合成區域醫院' }, reasonCode: icd(code), extension: [{ url: REFILL_DAY, valueString: '2026-12-18' }] })
+    expect(inUse([visit, first, renewal, elsewhere('E11.9')], '2026-12-18')).toEqual(['elsewhere-fill'])
+    expect(inUse([visit, first, renewal, elsewhere('I10')], '2026-12-18').sort()).toEqual(['elsewhere-fill', 'renewal'])
+  })
 })
