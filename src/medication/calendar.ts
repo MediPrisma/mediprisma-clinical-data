@@ -3,7 +3,7 @@
 const DAY_MS = 86400000
 
 /** The UTC day of an instant. Only for instants built in UTC. */
-function utcDay(instant: number | Date): string {
+export function utcDay(instant: number | Date): string {
   return new Date(instant).toISOString().slice(0, 10)
 }
 

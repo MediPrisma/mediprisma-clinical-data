@@ -21,7 +21,10 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src/vendor/nhi-drug-terminology/NOTICE.md",
+    "src/vendor/nhi-drug-terminology/README.md",
+    "src/vendor/nhi-drug-terminology/INTEGRATION.md"
   ],
   "engines": {
     "node": ">=22"
