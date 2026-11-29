@@ -203,6 +203,8 @@ describe('a chronic slip and its later fills', () => {
     expect(await read('B024978414', 'A045062421')).toEqual(['dispensed', 'hospital'])
     // B019425100 心多克持續錠 (CEDOCARD-RETARD) and B019740100 心多克錠, both ISOSORBIDE DINITRATE 20 MG 錠劑.
     expect(await read('B019425100', 'B019740100')).toEqual(['dispensed', 'hospital'])
+    // KC00898266 Humalog Mix 25 and KC00899266 Mix 50, both recorded as INSULIN LISPRO 100 IU/ML.
+    expect(await read('KC00898266', 'KC00899266')).toEqual(['dispensed', 'hospital'])
   })
 
   it('gives a self-paid drug recorded by name alone the slip it was written with, never a drug of another hospital that day', () => {
