@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./nhi-drug-terminology": {
+      "types": "./dist/vendor/nhi-drug-terminology/index.d.ts",
+      "default": "./dist/vendor/nhi-drug-terminology/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -27,6 +31,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MediPrisma/mediprisma-clinical-data.git"
+  },
+  "dependencies": {
+    "js-sha1": "0.7.0"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
