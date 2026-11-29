@@ -248,6 +248,11 @@ describe('a chronic slip and its later fills', () => {
     for (const resources of [[first, second, later], [second, first, later]]) {
       expect(inUse(resources, '2026-09-20').sort()).toEqual(['first', 'second-fill'])
     }
+    // Both visits coded E11.9: the fill still belongs to its own hospital's slip.
+    const sharedFirst = { ...structuredClone(first), reasonCode: icd('E11.9') }
+    for (const resources of [[sharedFirst, second, later], [second, sharedFirst, later]]) {
+      expect(inUse(resources, '2026-09-20').sort()).toEqual(['first', 'second-fill'])
+    }
   })
 
   it('never lengthens a fill whose treatment end the source recorded', () => {
