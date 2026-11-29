@@ -8,6 +8,8 @@ import {
   isLapsedDispensing,
   isMedicationCurrentlyInUse,
   isMedicationCurrentnessUncertain,
+  medicationExpectedEnd,
+  medicationFillEnd,
 } from '../../src'
 
 const NOW = new Date('2026-09-11T12:00:00+08:00').getTime()
@@ -121,5 +123,51 @@ describe('lapsed dispensing and chronic records', () => {
   it('reads a chronic record from courseOfTherapyType', () => {
     expect(isChronicMedicationRecord({ courseOfTherapyType: { coding: [{ code: 'continuous' }] } })).toBe(true)
     expect(isChronicMedicationRecord({ courseOfTherapyType: { coding: [{ code: 'acute' }] } })).toBe(false)
+  })
+})
+
+describe('chronic slip supply covers every fill', () => {
+  const REFILL_DAY = 'https://cloud-wildcatch.invalid/fhir/StructureDefinition/medcloud-source-medication-end-date'
+  const at = (day: string) => Date.parse(`${day}T12:00:00+08:00`)
+  // 2026-09-01 + 28 天 × 3: day 29 is 09-29, day 84 is 11-23, day 85 is 11-24.
+  const slip = {
+    status: 'active',
+    authoredOn: '2026-09-01',
+    courseOfTherapyType: { coding: [{ code: 'continuous' }] },
+    dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 2 },
+  }
+
+  it('keeps a 28 天 × 3 slip in use from day 29 through day 84, ended from day 85', () => {
+    expect(medicationExpectedEnd(slip)).toBe('2026-11-23')
+    for (const day of ['2026-09-29', '2026-10-27', '2026-11-23']) expect(isMedicationCurrentlyInUse(slip, at(day))).toBe(true)
+    expect(isMedicationCurrentlyInUse(slip, at('2026-11-24'))).toBe(false)
+    expect(isLapsedDispensing(slip, at('2026-11-23'))).toBe(false)
+    expect(isLapsedDispensing(slip, at('2026-11-24'))).toBe(true)
+  })
+
+  it('reads the fills from a 「慢簽(三個月)」 remark too', () => {
+    const noted = { status: 'unknown', authoredOn: '2026-09-01', note: [{ text: '慢簽(三個月)' }],
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    expect(medicationExpectedEnd(noted)).toBe('2026-11-23')
+    expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(兩個月)' }] })).toBe('2026-10-26')
+    expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(二個月)' }] })).toBe('2026-10-26')
+  })
+
+  it('still ends the fill a slip dispensed at its own supply', () => {
+    expect(medicationFillEnd(slip)).toBe('2026-09-28')
+  })
+
+  it('counts a later fill from its own dispense day once, not all fills again', () => {
+    const refill = { ...slip, extension: [{ url: REFILL_DAY, valueString: '2026-09-29' }] }
+    expect(medicationExpectedEnd(refill)).toBe('2026-10-26')
+    expect(isMedicationCurrentlyInUse(refill, at('2026-10-27'))).toBe(false)
+  })
+
+  it('leaves orders that are not chronic slips at one supply', () => {
+    const { courseOfTherapyType: _, ...repeatsOnly } = slip
+    expect(medicationExpectedEnd(repeatsOnly)).toBe('2026-09-28')
+    expect(medicationExpectedEnd({ ...slip, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })).toBe('2026-09-28')
+    expect(medicationExpectedEnd(withSupply('active', '2026-09-01', 7))).toBe('2026-09-07')
+    expect(isMedicationCurrentlyInUse(withSupply('active', '2026-09-01', 28), at('2026-09-29'))).toBe(false)
   })
 })

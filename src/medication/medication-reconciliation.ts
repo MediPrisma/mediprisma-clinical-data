@@ -7,6 +7,7 @@ import { extractFrequencyFromText } from './frequency-text'
 import { medicationClinicalDay } from './calendar'
 import { medicationRefillDispenseDay } from './supply-window'
 import { vghtpeMedicationIdentityCodes } from './hospital-medication-index'
+import { linkChronicSlipFills } from './chronic-slip-fills'
 
 type Resource = Record<string, any>
 const SOURCE_MODULE = 'https://cloud-wildcatch.invalid/fhir/CodeSystem/source-module'
@@ -184,6 +185,10 @@ function union(left: any[] = [], right: any[] = []): any[] {
  * is reconciled, with source references recorded on the representative order.
  */
 export function reconcileMedicationRequests(resources: Resource[]): Resource[] {
+  return linkChronicSlipFills(pairSourceCopies(resources))
+}
+
+function pairSourceCopies(resources: Resource[]): Resource[] {
   for (const order of resources) {
     if (order.resourceType === 'MedicationRequest' && isVghtpeSource(order)
       && !order.courseOfTherapyType && hasExplicitChronicNote(order)) {

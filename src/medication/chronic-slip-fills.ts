@@ -1,0 +1,139 @@
+// A chronic slip's drugs and their later dispensings, read as one continuing
+// prescription per drug. owner 2026-11-29：「三個月內後續一樣的藥 視為領藥不是重複用藥
+// （但自購藥不會出現在後面的領藥，這點要注意，不需要名單100%一樣）」、「應該說開藥有慢簽的
+// 那個診是A，領藥的是B，A>=B」.
+//
+// A is the visit that wrote the slip, B a later dispensing. A drug of B that is
+// in A and starts within A's slip period is a fill of A's
+// record, not a second prescription: a MediCloud later 慢連箋 fill, a pharmacy
+// dispensing, a renewal at the same institution. Each record then covers its
+// supply, after what earlier fills left, until the next one starts; the latest
+// covers what remains of the slip, so one record of the drug is in use at a
+// time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
+// drug of B not in A is its own prescription, and so is the same drug written
+// at another hospital. "In A" is the same NHI code.
+import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
+import { organizationInstitutionName } from './source-complement'
+import { chronicSlipFills, isNhiDrugCodeSystem } from './source'
+import { medicationExpectedEnd, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay, medicationSupplyStart, normalizeClinicalStatus } from './supply-window'
+
+type Resource = Record<string, any>
+
+const DAY_MS = 86400000
+const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`)
+const dayBefore = (day: string) => utcDay(dayMs(day) - DAY_MS)
+const dayAfter = (day: string) => utcDay(dayMs(day) + DAY_MS)
+const later = (left: string, right: string) => left > right ? left : right
+const earlier = (left: string, right: string) => left < right ? left : right
+const NOT_DISPENSED = new Set(['cancelled', 'entered-in-error', 'draft', 'on-hold', 'stopped'])
+
+interface Fill {
+  order: Resource
+  patient: string
+  written?: string
+  start: string
+  fillEnd: string
+  fillDays: number
+  slipEnd: string
+  /** NHI codes. */
+  products: string[]
+  institution: string
+  visit?: string
+  refillOf?: string
+  /** The source wrote when this record's treatment ends; nothing lengthens it. */
+  recordedEnd: boolean
+}
+
+const normalized = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase() : ''
+
+function products(order: Resource, medications: Map<string, Resource>): string[] {
+  const concept = order.medicationCodeableConcept ?? medications.get(order.medicationReference?.reference)?.code
+  return (concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding?.system) && coding.code)
+    .map((coding: any) => `code|${normalized(coding.code)}`)
+}
+
+const institutionOf = (order: Resource) => organizationInstitutionName(String(order.requester?.display ?? '').normalize('NFKC'))
+// A pharmacy dispenses a slip; it never writes one. No recorded requester says nothing.
+const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
+  || !head.institution || fill.institution === head.institution
+
+// Written at the same visit: the same recorded encounter, or failing one, the same institution that day.
+const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient && left.written === right.written
+  && (left.visit && right.visit ? left.visit === right.visit : !!left.institution && left.institution === right.institution)
+
+/** Sets `_chronicSlipSupplyEnd` on a slip's drugs (A) and the later fills (B) linked to them. */
+export function linkChronicSlipFills(resources: Resource[]): Resource[] {
+  const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
+    .map(resource => [`Medication/${resource.id}`, resource]))
+  const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
+  orders.forEach(order => { delete order._chronicSlipSupplyEnd })
+  const fills: Fill[] = []
+  for (const order of orders) {
+    const start = medicationClinicalDay(medicationSupplyStart(order))
+    const fillEnd = medicationFillEnd(order)
+    const slipEnd = medicationExpectedEnd(order)
+    const product = products(order, medications)
+    if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
+    fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
+      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order), visit: order.encounter?.reference,
+      refillOf: medicationRefillDispenseDay(order) ? medicationClinicalDay(order.authoredOn) : undefined,
+      recordedEnd: !!medicationRecordedTreatmentEnd(order) })
+  }
+  // A drug of A with no fill count of its own (a self-paid one, never dispensed
+  // again) lasts as long as the slip written with it, when each fill is as long.
+  for (const fill of fills) {
+    const course = fill.order.courseOfTherapyType?.coding?.map((coding: any) => coding?.code)
+    // A count the order states, none included, or an acute course, is its own.
+    const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || course?.some((code: any) => code && code !== 'continuous')
+    if (fill.recordedEnd || ownCount || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
+    const slip = fills.find(other => other !== fill && sameVisit(other, fill)
+      && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd)
+    const total = slip && chronicSlipFills(slip.order, slip.fillDays)
+    const end = total && medicationSupplyEndDay(fill.start, fill.fillDays * total)
+    if (end) { fill.slipEnd = end; fill.order._chronicSlipSupplyEnd = end }
+  }
+  // Each step of a chain is one dispensing: its record, and copies of it (a hospital
+  // order and its MediCloud copy that were not paired) starting the same day.
+  type Chain = { head: Fill; steps: Fill[][]; supplied: string; slipEnd: string }
+  const chains: Chain[] = []
+  const sameDrug = (left: Fill, right: Fill) => left.patient === right.patient && left.products.some(key => right.products.includes(key))
+  fills.sort((left, right) => left.start.localeCompare(right.start))
+  // A record with no NHI code or 三同 key cannot be matched to another; it keeps its own supply.
+  for (const fill of fills.filter(fill => fill.products.length)) {
+    const copyOf = chains.find(({ steps }) => {
+      const last = steps[steps.length - 1][0]
+      // Two institutions' orders are two prescriptions, not one order's copies.
+      return sameDrug(last, fill) && last.start === fill.start && last.written === fill.written && !last.refillOf === !fill.refillOf
+        && (!last.institution || !fill.institution || last.institution === fill.institution)
+    })
+    if (copyOf) {
+      copyOf.steps[copyOf.steps.length - 1].push(fill)
+      copyOf.slipEnd = later(copyOf.slipEnd, fill.slipEnd)
+      continue
+    }
+    const chain = chains.find(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
+      // A later fill names the day its slip was written: any slip in the chain, a renewal included.
+      && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf) && mayFill(head, fill)
+        // Only a slip's drug has later fills; any other record is its own prescription.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill)))
+    if (!chain) {
+      chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
+      continue
+    }
+    // A fill picked up early adds its supply after what the earlier fills left.
+    const carried = medicationSupplyEndDay(chain.supplied < fill.start ? fill.start : dayAfter(chain.supplied), fill.fillDays)
+    for (const previous of chain.steps[chain.steps.length - 1]) {
+      const handover = earlier(chain.supplied, dayBefore(fill.start))
+      previous.order._chronicSlipSupplyEnd = previous.recordedEnd ? earlier(previous.fillEnd, handover) : handover
+    }
+    // A recorded end is what this fill supplied; nothing carries past it.
+    chain.supplied = carried && !fill.recordedEnd ? later(carried, fill.fillEnd) : fill.fillEnd
+    chain.slipEnd = later(chain.slipEnd, fill.slipEnd)
+    chain.steps.push([fill])
+  }
+  for (const { steps, supplied, slipEnd } of chains) {
+    if (steps.length < 2) continue
+    for (const last of steps[steps.length - 1]) if (!last.recordedEnd) last.order._chronicSlipSupplyEnd = later(supplied, slipEnd)
+  }
+  return resources
+}
