@@ -23,6 +23,7 @@
 // fields a record matches by its code alone.
 import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
 import { medicationDrugTerminology } from './medication-knowledge'
+import { organizationInstitutionName } from './source-complement'
 import { chronicSlipFills, isNhiDrugCodeSystem } from './source'
 import { medicationExpectedEnd, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay, medicationSupplyStart, normalizeClinicalStatus } from './supply-window'
 
@@ -66,7 +67,7 @@ function products(order: Resource, medications: Map<string, Resource>, knowledge
   return ingredient && doseForm ? [...codes, `same|${ingredient}|${doseForm}`] : codes
 }
 
-const institutionOf = (order: Resource) => String(order.requester?.display ?? '').normalize('NFKC').trim()
+const institutionOf = (order: Resource) => organizationInstitutionName(String(order.requester?.display ?? '').normalize('NFKC'))
 // A pharmacy dispenses a slip; it never writes one. No recorded requester says nothing.
 const mayFill = (head: Fill, fill: Fill, diagnoses: Set<string>) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
@@ -76,7 +77,7 @@ const ICD10_SYSTEMS = new Set(['http://hl7.org/fhir/sid/icd-10-cm', 'http://hl7.
   'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2023-tw', 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2014-tw'])
 
 /** The visit's ICD-10 codes: the order's reasonCode, its Encounter's reasonCode and diagnosis Conditions,
- * and those of the MediCloud copy a hospital order was paired with (the hospital visit often records none). */
+ * and those of the MediCloud copy a hospital order was paired with. */
 function diagnosesOf(order: Resource, byReference: Map<string, Resource>): string[] {
   const concepts = [order, ...(order._sourcePrescriptionRecords ?? [])].flatMap((record: Resource) => {
     const visit = byReference.get(record.encounter?.reference)
@@ -117,7 +118,10 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   // A drug of A with no fill count of its own (a self-paid one, never dispensed
   // again) lasts as long as the slip written with it, when each fill is as long.
   for (const fill of fills) {
-    if (fill.recordedEnd || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
+    const course = fill.order.courseOfTherapyType?.coding?.map((coding: any) => coding?.code)
+    // A count the order states, none included, or an acute course, is its own.
+    const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || course?.some((code: any) => code && code !== 'continuous')
+    if (fill.recordedEnd || ownCount || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
     const slip = fills.find(other => other !== fill && sameVisit(other, fill)
       && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd)
     const total = slip && chronicSlipFills(slip.order, slip.fillDays)
@@ -134,7 +138,9 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   for (const fill of fills.filter(fill => fill.products.length)) {
     const copyOf = chains.find(({ steps }) => {
       const last = steps[steps.length - 1][0]
+      // Two institutions' orders are two prescriptions, not one order's copies.
       return sameDrug(last, fill) && last.start === fill.start && last.written === fill.written && !last.refillOf === !fill.refillOf
+        && (!last.institution || !fill.institution || last.institution === fill.institution)
     })
     if (copyOf) {
       copyOf.steps[copyOf.steps.length - 1].push(fill)

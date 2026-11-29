@@ -212,4 +212,31 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(at(['E78.5']), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
     expect(inUse(at([]), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
   })
+
+  // vghtpe-fhir-bridge's shape: the hospital visit's diagnoses only as Encounter.diagnosis → Condition (encounter.js,
+  // condition.js), the order pointing at its Encounter (medication.js).
+  it("reads the hospital visit's Encounter.diagnosis Conditions as A's diagnoses", () => {
+    const condition = (id: string, system: string, code: string) => ({ resourceType: 'Condition', id, meta: { source: 'ehr-fhir-bridge/scraper' },
+      subject: { reference: 'Patient/synthetic' }, encounter: { reference: 'Encounter/visit' }, code: { coding: [{ system, code }] } })
+    const hospitalVisit = { ...structuredClone(visit), meta: { source: 'ehr-fhir-bridge/scraper' },
+      diagnosis: [{ condition: { reference: 'Condition/dx-1' }, rank: 1 }, { condition: { reference: 'Condition/dx-2' }, rank: 2 }] }
+    const otherVisit = { resourceType: 'Encounter', id: 'other-visit', meta: cloud, class: { code: 'AMB' }, subject: { reference: 'Patient/synthetic' },
+      period: { start: '2026-10-01' }, status: 'finished', reasonCode: [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I10' }] }] }
+    const elsewhere = { ...structuredClone(slip), id: 'elsewhere', meta: cloud, authoredOn: '2026-10-01', encounter: { reference: 'Encounter/other-visit' },
+      requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const resources = (dx2: string) => [hospitalVisit, condition('dx-1', 'http://hl7.org/fhir/sid/icd-10-cm', 'E11.9'),
+      condition('dx-2', 'http://hl7.org/fhir/sid/icd-10', dx2), otherVisit, hospital, elsewhere]
+    expect(inUse(resources('I10'), '2026-10-10')).toEqual(['elsewhere'])
+    expect(inUse(resources('E78.5'), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+  })
+
+  it('keeps another hospital the same day apart, and an order that states no refills at its own supply', () => {
+    const sameDay = { ...structuredClone(slip), id: 'same-day-elsewhere', meta: cloud, encounter: { reference: 'Encounter/other' },
+      requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const resources = [visit, hospital, cloudCopy, sameDay, fill('fill-2', '2026-09-15')]
+    expect(inUse(resources, '2026-09-20').sort()).toEqual(['fill-2', 'same-day-elsewhere'])
+    const once = { ...structuredClone(hospital), id: 'once', courseOfTherapyType: { coding: [{ code: 'acute' }] }, medicationCodeableConcept: { text: '合成單次藥' },
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 0 } }
+    expect(inUse([visit, hospital, once], '2026-09-29')).toEqual(['hospital'])
+  })
 })
