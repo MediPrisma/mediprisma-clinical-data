@@ -194,6 +194,42 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-09-28').sort()).toEqual(['elsewhere', 'hospital', 'self-paid'])
   })
 
+  // owner 2026-11-29：「如果ICD碼不一樣視為另一張處方」 — the same drug from another hospital is a fill only when its visit shares an ICD-10 code with A.
+  it('reads the same drug from another hospital as a fill only when the visits share an ICD-10 code', () => {
+    const icd = (...codes: string[]) => codes.map((code) => ({ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }))
+    // A's diagnoses come with its MediCloud copy (paired into the hospital order); B's with its visit.
+    const prescribed = { ...structuredClone(cloudCopy), reasonCode: icd('E11.9', 'I10') }
+    const otherVisit = (codes: string[]) => ({ resourceType: 'Encounter', id: 'other-visit', meta: cloud, class: { code: 'AMB' },
+      subject: { reference: 'Patient/synthetic' }, period: { start: '2026-10-01' }, serviceProvider: { display: '合成區域醫院' }, status: 'finished',
+      ...(codes.length ? { reasonCode: icd(...codes) } : {}) })
+    const elsewhere = { ...structuredClone(slip), id: 'elsewhere', meta: cloud, authoredOn: '2026-10-01', encounter: { reference: 'Encounter/other-visit' },
+      requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const at = (codes: string[]) => [visit, otherVisit(codes), hospital, prescribed, elsewhere]
+    // Same code (I10): one prescription; the other hospital's record covers the rest of the slip.
+    expect(inUse(at(['I10']), '2026-10-10')).toEqual(['elsewhere'])
+    expect(inUse(at(['I10']), '2026-11-23')).toEqual(['elsewhere'])
+    // A different code, or no diagnosis recorded: another prescription, both in use.
+    expect(inUse(at(['E78.5']), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+    expect(inUse(at([]), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+  })
+
+  // vghtpe-fhir-bridge's shape: the hospital visit's diagnoses only as Encounter.diagnosis → Condition (encounter.js,
+  // condition.js), the order pointing at its Encounter (medication.js).
+  it("reads the hospital visit's Encounter.diagnosis Conditions as A's diagnoses", () => {
+    const condition = (id: string, system: string, code: string) => ({ resourceType: 'Condition', id, meta: { source: 'ehr-fhir-bridge/scraper' },
+      subject: { reference: 'Patient/synthetic' }, encounter: { reference: 'Encounter/visit' }, code: { coding: [{ system, code }] } })
+    const hospitalVisit = { ...structuredClone(visit), meta: { source: 'ehr-fhir-bridge/scraper' },
+      diagnosis: [{ condition: { reference: 'Condition/dx-1' }, rank: 1 }, { condition: { reference: 'Condition/dx-2' }, rank: 2 }] }
+    const otherVisit = { resourceType: 'Encounter', id: 'other-visit', meta: cloud, class: { code: 'AMB' }, subject: { reference: 'Patient/synthetic' },
+      period: { start: '2026-10-01' }, status: 'finished', reasonCode: [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I10' }] }] }
+    const elsewhere = { ...structuredClone(slip), id: 'elsewhere', meta: cloud, authoredOn: '2026-10-01', encounter: { reference: 'Encounter/other-visit' },
+      requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const resources = (dx2: string) => [hospitalVisit, condition('dx-1', 'http://hl7.org/fhir/sid/icd-10-cm', 'E11.9'),
+      condition('dx-2', 'http://hl7.org/fhir/sid/icd-10', dx2), otherVisit, hospital, elsewhere]
+    expect(inUse(resources('I10'), '2026-10-10')).toEqual(['elsewhere'])
+    expect(inUse(resources('E78.5'), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+  })
+
   it('keeps another hospital the same day apart, and an order that states no refills at its own supply', () => {
     const sameDay = { ...structuredClone(slip), id: 'same-day-elsewhere', meta: cloud, encounter: { reference: 'Encounter/other' },
       requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
@@ -205,8 +241,9 @@ describe('a chronic slip and its later fills', () => {
   })
 
   it("links a later fill to its own hospital's slip when two hospitals wrote the same drug that day, in either order", () => {
-    const first = { ...structuredClone(slip), id: 'first', meta: cloud, encounter: { reference: 'Encounter/first' }, requester: { display: '合成甲醫院' } }
-    const second = { ...structuredClone(slip), id: 'second', meta: cloud, encounter: { reference: 'Encounter/second' }, requester: { display: '合成乙醫院' } }
+    const icd = (code: string) => [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }]
+    const first = { ...structuredClone(slip), id: 'first', meta: cloud, encounter: { reference: 'Encounter/first' }, requester: { display: '合成甲醫院' }, reasonCode: icd('I10') }
+    const second = { ...structuredClone(slip), id: 'second', meta: cloud, encounter: { reference: 'Encounter/second' }, requester: { display: '合成乙醫院' }, reasonCode: icd('E11.9') }
     const later = { ...structuredClone(second), id: 'second-fill', extension: [{ url: REFILL_DAY, valueString: '2026-09-15' }] }
     for (const resources of [[first, second, later], [second, first, later]]) {
       expect(inUse(resources, '2026-09-20').sort()).toEqual(['first', 'second-fill'])
