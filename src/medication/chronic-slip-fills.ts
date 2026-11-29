@@ -2,15 +2,19 @@
 // lists a later 慢連箋 fill under the visit that wrote the slip, beside the
 // slip itself: the slip's supply counts every fill (28 天 × 3), so without
 // this the slip and the fill a patient picked up later would both read as in
-// use. Each fill now covers until the next one was dispensed, and the latest
-// fill covers what remains of the slip.
-import { medicationClinicalDay, utcDay } from './calendar'
+// use. Each fill covers its supply, after what earlier fills left, until the
+// next one was dispensed; the latest fill covers what remains of the slip.
+import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
 import { isNhiDrugCodeSystem } from './source'
-import { medicationExpectedEnd, medicationRefillDispenseDay } from './supply-window'
+import { medicationExpectedEnd, medicationFillEnd, medicationRefillDispenseDay } from './supply-window'
 
 type Resource = Record<string, any>
 
-const dayBefore = (day: string) => utcDay(Date.parse(`${day}T00:00:00Z`) - 86400000)
+const DAY_MS = 86400000
+const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`)
+const dayBefore = (day: string) => utcDay(dayMs(day) - DAY_MS)
+const dayAfter = (day: string) => utcDay(dayMs(day) + DAY_MS)
+const daysBetween = (from: string, to: string) => Math.round((dayMs(to) - dayMs(from)) / DAY_MS)
 
 function nhiCodes(order: Resource, medications: Map<string, Resource>): string[] {
   const concept = order.medicationCodeableConcept ?? medications.get(order.medicationReference?.reference)?.code
@@ -36,16 +40,20 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       .filter(({ order }) => nhiCodes(order, medications).some(code => codes.has(code)))
       .sort((left, right) => left.refill.localeCompare(right.refill))
     const slipEnd = medicationExpectedEnd(slip)
-    if (!later.length || !slipEnd) continue
-    slip._chronicSlipSupplyEnd = slipEnd < later[0].refill ? slipEnd : dayBefore(later[0].refill)
-    later.forEach(({ order }, index) => {
-      const own = medicationExpectedEnd(order)
-      if (!own) return
+    let supplied = medicationFillEnd(slip)
+    if (!later.length || !slipEnd || !supplied) continue
+    slip._chronicSlipSupplyEnd = supplied < later[0].refill ? supplied : dayBefore(later[0].refill)
+    for (const [index, { order, refill }] of later.entries()) {
+      const own = medicationFillEnd(order)
+      if (!own) break
+      // A fill picked up early adds its supply after what the earlier fills left.
+      const carried = medicationSupplyEndDay(supplied < refill ? refill : dayAfter(supplied), daysBetween(refill, own) + 1)
+      supplied = carried && carried > own ? carried : own
       const next = later[index + 1]?.refill
-      const end = next ? (own < next ? own : dayBefore(next)) : (own > slipEnd ? own : slipEnd)
+      const end = next ? (supplied < next ? supplied : dayBefore(next)) : (supplied > slipEnd ? supplied : slipEnd)
       // A fill linked to more than one slip keeps the latest end it was given.
       if (!order._chronicSlipSupplyEnd || end > order._chronicSlipSupplyEnd) order._chronicSlipSupplyEnd = end
-    })
+    }
   }
   return resources
 }

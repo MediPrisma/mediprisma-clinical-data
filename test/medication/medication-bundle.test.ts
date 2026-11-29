@@ -94,6 +94,18 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse([visit, cloudCopy, fill('fill-2', '2026-09-29')], '2026-10-10')).toEqual(['fill-2'])
   })
 
+  it('carries what an early fill left over, and shows a fill picked up late as the gap it was', () => {
+    // Fill 2 four days early: fill 1's last four days come first, so fill 2 lasts to 10-26.
+    const early = [visit, hospital, cloudCopy, fill('fill-2', '2026-09-25'), fill('fill-3', '2026-10-27'), acute]
+    expect(inUse(early, '2026-09-24')).toEqual(['hospital'])
+    for (const day of ['2026-09-25', '2026-10-23', '2026-10-26']) expect(inUse(early, day)).toEqual(['fill-2'])
+    expect(inUse(early, '2026-10-27')).toEqual(['fill-3'])
+    // Fill 2 two weeks late: nothing covered 09-29 to 10-12.
+    const late = [visit, hospital, cloudCopy, fill('fill-2', '2026-10-13'), acute]
+    expect(inUse(late, '2026-10-01')).toEqual([])
+    expect(inUse(late, '2026-10-13')).toEqual(['fill-2'])
+  })
+
   it('leaves another drug written the same day alone', () => {
     const resources = [visit, hospital, cloudCopy, fill('fill-2', '2026-09-29'), acute]
     expect(inUse(resources, '2026-09-07').sort()).toEqual(['acute', 'hospital'])
