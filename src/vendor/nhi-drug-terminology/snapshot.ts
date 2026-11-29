@@ -8,5 +8,4 @@ import type { NhiDrugTerminologySnapshot } from "./types";
 export const NHI_DRUG_TERMINOLOGY_SNAPSHOT =
 	generatedSnapshot as unknown as NhiDrugTerminologySnapshot;
 
-export const NHI_DRUG_TERMINOLOGY_MANIFEST =
-	NHI_DRUG_TERMINOLOGY_SNAPSHOT.manifest;
+export { NHI_DRUG_TERMINOLOGY_MANIFEST } from "./manifest";
