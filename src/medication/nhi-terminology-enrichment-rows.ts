@@ -1,19 +1,19 @@
 // NHI drug terminology enrichment for a caller that looks the snapshot rows up itself (醫析 keeps
 // them in IndexedDB), so the 12 MB snapshot module is not loaded for every Bundle. Same enrichment
 // as './nhi-terminology-enrichment'; only where the rows come from differs.
-import { createNhiDrugTerminologyLookup } from '../vendor/nhi-drug-terminology/resolver'
+import { createNhiDrugTerminologyLookup } from '../vendor/nhi-drug-terminology/resolve'
 import { NHI_DRUG_TERMINOLOGY_MANIFEST } from '../vendor/nhi-drug-terminology/manifest'
 import type { NhiDrugSnapshotIndexedRow } from '../vendor/nhi-drug-terminology/types'
 import {
   enrichBundleWithNhiDrugTerminologySource,
   type NhiDrugTerminologyEnrichmentResult,
-} from './nhi-terminology-enrichment-core'
+} from './nhi-terminology-enrichment'
 
 export type { NhiDrugSnapshotIndexedRow, NhiDrugSnapshotManifest, NhiDrugSnapshotRow } from '../vendor/nhi-drug-terminology/types'
 export type {
   NhiDrugTerminologyEnrichmentReport,
   NhiDrugTerminologyEnrichmentResult,
-} from './nhi-terminology-enrichment-core'
+} from './nhi-terminology-enrichment'
 export { NHI_DRUG_TERMINOLOGY_MANIFEST }
 
 /**

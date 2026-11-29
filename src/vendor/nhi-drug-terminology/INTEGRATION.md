@@ -9,7 +9,7 @@
 - 資料檔改名為 `data/*.data.json`，與程式放在同一層（`./data/...`），三個 import 跟著改路徑；內容逐位元相同。
 - 不含原套件的 `package.json`；依賴的 `js-sha1` 由 clinical-data 的 `package.json` 宣告。
 - manifest 另存一份 `data/*.manifest.json`，由 `manifest.ts` 匯出；`fhir.ts` 改從這裡讀，`snapshot.ts` 轉出同一個常數。測試核對它與資料檔內的 manifest 相同；換藥典時要一起重產。
-- `resolve.ts` 拆成兩個檔：`resolver.ts` 放不依賴資料檔的解析（新增 `createNhiDrugTerminologyLookup`，吃帶列序號的部分列），`resolve.ts` 留預設解析器並轉出 `resolver.ts`。解析規則沒有改。
+- `resolve.ts` 不再依賴資料檔（新增 `createNhiDrugTerminologyLookup`，吃帶列序號的部分列）；用內建藥典的預設解析器與兩個便利函式搬到 `default-resolver.ts`，`index.ts` 照樣匯出。解析規則沒有改。
 
 說明：
 

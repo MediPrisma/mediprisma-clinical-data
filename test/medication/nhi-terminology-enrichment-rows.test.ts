@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment'
+import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment-snapshot'
 import {
   enrichBundleWithNhiDrugTerminologyFromRows,
   NHI_DRUG_TERMINOLOGY_MANIFEST,
