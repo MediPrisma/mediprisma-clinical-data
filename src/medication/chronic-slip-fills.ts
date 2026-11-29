@@ -59,6 +59,8 @@ const institutionOf = (order: Resource, encounters: Map<string, Resource>) => or
 const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
 
+const isAcute = (order: Resource) => (order.courseOfTherapyType?.coding ?? []).some((coding: any) => coding?.code && coding.code !== 'continuous')
+
 // Written at the same visit: the same recorded encounter, or failing one, the same institution that day.
 const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient && left.written === right.written
   && (left.visit && right.visit ? left.visit === right.visit : !!left.institution && left.institution === right.institution)
@@ -86,9 +88,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   // A drug of A with no fill count of its own (a self-paid one, never dispensed
   // again) lasts as long as the slip written with it, when each fill is as long.
   for (const fill of fills) {
-    const course = fill.order.courseOfTherapyType?.coding?.map((coding: any) => coding?.code)
     // A count the order states, none included, or an acute course, is its own.
-    const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || course?.some((code: any) => code && code !== 'continuous')
+    const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || isAcute(fill.order)
     if (fill.recordedEnd || ownCount || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
     const slip = fills.find(other => other !== fill && sameVisit(other, fill)
       && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd)
@@ -119,7 +120,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
       && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf) && mayFill(head, fill)
         // Only a slip's drug has later fills; any other record is its own prescription.
-        : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill)))
+        // An order written as an acute course is a prescription of its own, not a fill.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && mayFill(head, fill)))
     if (!chain) {
       chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
       continue
