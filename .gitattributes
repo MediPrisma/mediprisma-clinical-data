@@ -1,0 +1,2 @@
+# The vendored terminology snapshot is checked by its SHA-256: keep its bytes as committed on every checkout.
+*.data.json -text
