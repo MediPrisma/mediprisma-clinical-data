@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest'
 import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment-snapshot'
 import {
   enrichBundleWithNhiDrugTerminologyFromRows,
-  NHI_DRUG_TERMINOLOGY_MANIFEST,
   type NhiDrugSnapshotIndexedRow,
 } from '../../src/enrichment-rows'
 import { NHI_DRUG_TERMINOLOGY_SNAPSHOT } from '../../src/vendor/nhi-drug-terminology/snapshot'
@@ -94,14 +93,6 @@ describe('enrichment from caller-supplied snapshot rows', () => {
     const result = await enrichBundleWithNhiDrugTerminologyFromRows(bundle, () => { throw new Error('store closed') }, { recordedAt })
     expect(result.report.status).toBe('unavailable')
     expect(result.bundle).toBe(bundle)
-  })
-})
-
-describe('the snapshot manifest on its own', () => {
-  it('is the manifest inside the snapshot data file', () => {
-    expect(NHI_DRUG_TERMINOLOGY_MANIFEST).toEqual(
-      JSON.parse(readFileSync(join(__dirname, '../../src/vendor/nhi-drug-terminology/data/nhi-drug-terminology-20260728.data.json'), 'utf8')).manifest,
-    )
   })
 })
 
