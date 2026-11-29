@@ -2,7 +2,8 @@
 // Moved from 醫析 (src/core/utils/clinical-context-selection.utils.ts).
 import { medicationClinicalDay, medicationClinicalTimestamp, medicationSupplyEndDay } from './calendar'
 import { MEDCLOUD_REFILL_DISPENSE_DAY_URL } from './fhir-urls'
-import { isVghtpeSource } from './source'
+import { isChronicPrescription } from './identity'
+import { chronicSlipFills, hasExplicitChronicNote, isVghtpeSource } from './source'
 
 export function normalizeClinicalStatus(status: unknown): string {
   return typeof status === 'string' ? status.trim().toLowerCase() : ''
@@ -91,12 +92,21 @@ export function medicationExpectedEndTimestamp(medication: any): number | undefi
   }
   if (!started) return undefined
   if (Number.isInteger(days) && !isElapsedDuration(duration)) {
-    const endDay = medicationSupplyEndDay(medicationClinicalDay(started), days)
+    const endDay = medicationSupplyEndDay(medicationClinicalDay(started), days * chronicSlipSupplyFills(medication, days))
     return endDay ? calendarEnd(endDay) : undefined
   }
   const startMs = medicationClinicalTimestamp(started)
   const endMs = Number.isFinite(startMs) ? startMs + days * 86400000 - 1 : undefined
   return medicationClinicalDay(endMs) ? endMs : undefined
+}
+
+/** A chronic slip's supply covers every fill it allows (28 天 × 3 = 84 天).
+ * A later fill's record starts from its own dispense day and covers that
+ * fill only, so the fills are not counted twice. */
+function chronicSlipSupplyFills(medication: any, days: number): number {
+  if (medicationRefillDispenseDay(medication)) return 1
+  if (!isChronicPrescription(medication) && !hasExplicitChronicNote(medication)) return 1
+  return chronicSlipFills(medication, days) ?? 1
 }
 
 export function medicationExpectedEnd(medication: any): string | undefined {
