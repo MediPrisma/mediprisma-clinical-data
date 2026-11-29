@@ -83,11 +83,13 @@ function supplyEndTimestamp(medication: any, wholeSlip: boolean): number | undef
   const calendarEnd = (day: string) => {
     return medicationClinicalTimestamp(day.slice(0, 10)) + 86400000 - 1
   }
+  const explicitMs = !explicitEnd ? undefined : (explicitEnd.length === 10 ? calendarEnd(explicitEnd) : medicationClinicalTimestamp(explicitEnd))
   const linkedEnd = medication?._chronicSlipSupplyEnd
-  if (wholeSlip && typeof linkedEnd === 'string' && isParsableDay(linkedEnd)) return calendarEnd(linkedEnd)
-  if (explicitEnd) {
-    return explicitEnd.length === 10 ? calendarEnd(explicitEnd) : medicationClinicalTimestamp(explicitEnd)
+  // A linked end is a day; a recorded end time on or before it still ends the supply.
+  if (wholeSlip && typeof linkedEnd === 'string' && isParsableDay(linkedEnd)) {
+    return explicitMs !== undefined ? Math.min(explicitMs, calendarEnd(linkedEnd)) : calendarEnd(linkedEnd)
   }
+  if (explicitEnd) return explicitMs
   const duration = [medication?.dispenseRequest?.expectedSupplyDuration, dosage?.timing?.repeat?.boundsDuration]
     .find(value => durationToDays(value, false) !== undefined)
   const days = durationToDays(duration, false)
