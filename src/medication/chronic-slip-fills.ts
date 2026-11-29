@@ -10,7 +10,10 @@
 // supply, after what earlier fills left, until the next one starts; the latest
 // covers what remains of the slip, so one record of the drug is in use at a
 // time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
-// drug of B not in A, or written at another hospital, is its own prescription.
+// drug of B not in A is its own prescription. The same drug written at another
+// hospital is a fill only when that visit shares an ICD-10 diagnosis code with A
+// (owner 2026-11-29：「如果ICD碼不一樣視為另一張處方」); without a diagnosis on
+// either visit it is its own prescription.
 //
 // "In A" is the same NHI code, or the same ingredient, strength and dose form
 // by the NHI drug master (owner 2026-11-29：「領藥處跟開藥處可能同成分的藥用的是不同
@@ -45,6 +48,8 @@ interface Fill {
   products: string[]
   institution: string
   visit?: string
+  /** ICD-10 codes of the visit that wrote it, dots removed. */
+  diagnoses: string[]
   refillOf?: string
   /** The source wrote when this record's treatment ends; nothing lengthens it. */
   recordedEnd: boolean
@@ -63,8 +68,26 @@ function products(order: Resource, medications: Map<string, Resource>, knowledge
 
 const institutionOf = (order: Resource) => String(order.requester?.display ?? '').normalize('NFKC').trim()
 // A pharmacy dispenses a slip; it never writes one. No recorded requester says nothing.
-const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
+const mayFill = (head: Fill, fill: Fill, diagnoses: Set<string>) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
+  || fill.diagnoses.some(code => diagnoses.has(code))
+
+const ICD10_SYSTEMS = new Set(['http://hl7.org/fhir/sid/icd-10-cm', 'http://hl7.org/fhir/sid/icd-10',
+  'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2023-tw', 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2014-tw'])
+
+/** The visit's ICD-10 codes: the order's reasonCode, its Encounter's reasonCode and diagnosis Conditions,
+ * and those of the MediCloud copy a hospital order was paired with (the hospital visit often records none). */
+function diagnosesOf(order: Resource, byReference: Map<string, Resource>): string[] {
+  const concepts = [order, ...(order._sourcePrescriptionRecords ?? [])].flatMap((record: Resource) => {
+    const visit = byReference.get(record.encounter?.reference)
+    return [...(record.reasonCode ?? []), ...(visit?.reasonCode ?? []),
+      ...(visit?.diagnosis ?? []).map((item: any) => byReference.get(item?.condition?.reference)?.code)]
+  })
+  return [...new Set(concepts.flatMap((concept: any) => concept?.coding ?? [])
+    .filter((coding: any) => ICD10_SYSTEMS.has(coding?.system) && typeof coding.code === 'string')
+    .map((coding: any) => normalized(coding.code).replace(/\./g, ''))
+    .filter((code: string) => /^[A-Z][0-9][A-Z0-9][A-Z0-9]{0,4}$/.test(code)))]
+}
 // Written at the same visit: the same recorded encounter, or failing one, the same institution that day.
 const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient && left.written === right.written
   && (left.visit && right.visit ? left.visit === right.visit : !!left.institution && left.institution === right.institution)
@@ -75,6 +98,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     .map(resource => [`Medication/${resource.id}`, resource]))
   const knowledge = new Map(resources.filter(resource => resource.resourceType === 'MedicationKnowledge')
     .map(resource => [resource.id, resource]))
+  const byReference = new Map(resources.filter(resource => resource.resourceType === 'Encounter' || resource.resourceType === 'Condition')
+    .map(resource => [`${resource.resourceType}/${resource.id}`, resource]))
   const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
   orders.forEach(order => { delete order._chronicSlipSupplyEnd })
   const fills: Fill[] = []
@@ -85,7 +110,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const product = products(order, medications, knowledge)
     if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
     fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
-      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order), visit: order.encounter?.reference,
+      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order), visit: order.encounter?.reference, diagnoses: diagnosesOf(order, byReference),
       refillOf: medicationRefillDispenseDay(order) ? medicationClinicalDay(order.authoredOn) : undefined,
       recordedEnd: !!medicationRecordedTreatmentEnd(order) })
   }
@@ -99,31 +124,44 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const end = total && medicationSupplyEndDay(fill.start, fill.fillDays * total)
     if (end) { fill.slipEnd = end; fill.order._chronicSlipSupplyEnd = end }
   }
-  type Chain = { head: Fill; members: Fill[]; supplied: string; slipEnd: string }
+  // Each step of a chain is one dispensing: its record, and copies of it (a hospital
+  // order and its MediCloud copy that were not paired) starting the same day.
+  type Chain = { head: Fill; steps: Fill[][]; supplied: string; slipEnd: string; diagnoses: Set<string> }
   const chains: Chain[] = []
+  const sameDrug = (left: Fill, right: Fill) => left.patient === right.patient && left.products.some(key => right.products.includes(key))
   fills.sort((left, right) => left.start.localeCompare(right.start))
   // A record with no NHI code or 三同 key cannot be matched to another; it keeps its own supply.
   for (const fill of fills.filter(fill => fill.products.length)) {
-    const chain = chains.find(({ head, members, slipEnd }) => head.patient === fill.patient
-      && head.products.some(key => fill.products.includes(key)) && fill.start > members[members.length - 1].start
+    const copyOf = chains.find(({ steps }) => {
+      const last = steps[steps.length - 1][0]
+      return sameDrug(last, fill) && last.start === fill.start && last.written === fill.written && !last.refillOf === !fill.refillOf
+    })
+    if (copyOf) {
+      copyOf.steps[copyOf.steps.length - 1].push(fill)
+      copyOf.slipEnd = later(copyOf.slipEnd, fill.slipEnd)
+      if (copyOf.steps.length === 1) fill.diagnoses.forEach(code => copyOf.diagnoses.add(code))
+      continue
+    }
+    const chain = chains.find(({ head, steps, slipEnd, diagnoses }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       && (fill.refillOf ? fill.refillOf === head.written
         // Only a slip's drug has later fills; any other record is its own prescription.
-        : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill)))
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill, diagnoses)))
     if (!chain) {
-      chains.push({ head: fill, members: [fill], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
+      chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd, diagnoses: new Set(fill.diagnoses) })
       continue
     }
     // A fill picked up early adds its supply after what the earlier fills left.
     const carried = medicationSupplyEndDay(chain.supplied < fill.start ? fill.start : dayAfter(chain.supplied), fill.fillDays)
-    const previous = chain.members[chain.members.length - 1]
-    previous.order._chronicSlipSupplyEnd = earlier(chain.supplied, dayBefore(fill.start))
+    for (const previous of chain.steps[chain.steps.length - 1]) {
+      previous.order._chronicSlipSupplyEnd = earlier(chain.supplied, dayBefore(fill.start))
+    }
     chain.supplied = carried ? later(carried, fill.fillEnd) : fill.fillEnd
     chain.slipEnd = later(chain.slipEnd, fill.slipEnd)
-    chain.members.push(fill)
+    chain.steps.push([fill])
   }
-  for (const { members, supplied, slipEnd } of chains) {
-    const last = members[members.length - 1]
-    if (members.length > 1 && !last.recordedEnd) last.order._chronicSlipSupplyEnd = later(supplied, slipEnd)
+  for (const { steps, supplied, slipEnd } of chains) {
+    if (steps.length < 2) continue
+    for (const last of steps[steps.length - 1]) if (!last.recordedEnd) last.order._chronicSlipSupplyEnd = later(supplied, slipEnd)
   }
   return resources
 }

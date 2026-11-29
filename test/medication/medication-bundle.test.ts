@@ -193,4 +193,23 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-11-23').sort()).toEqual(['hospital', 'self-paid'])
     expect(inUse(resources, '2026-09-28').sort()).toEqual(['elsewhere', 'hospital', 'self-paid'])
   })
+
+  // owner 2026-11-29：「如果ICD碼不一樣視為另一張處方」 — the same drug from another hospital is a fill only when its visit shares an ICD-10 code with A.
+  it('reads the same drug from another hospital as a fill only when the visits share an ICD-10 code', () => {
+    const icd = (...codes: string[]) => codes.map((code) => ({ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }))
+    // A's diagnoses come with its MediCloud copy (paired into the hospital order); B's with its visit.
+    const prescribed = { ...structuredClone(cloudCopy), reasonCode: icd('E11.9', 'I10') }
+    const otherVisit = (codes: string[]) => ({ resourceType: 'Encounter', id: 'other-visit', meta: cloud, class: { code: 'AMB' },
+      subject: { reference: 'Patient/synthetic' }, period: { start: '2026-10-01' }, serviceProvider: { display: '合成區域醫院' }, status: 'finished',
+      ...(codes.length ? { reasonCode: icd(...codes) } : {}) })
+    const elsewhere = { ...structuredClone(slip), id: 'elsewhere', meta: cloud, authoredOn: '2026-10-01', encounter: { reference: 'Encounter/other-visit' },
+      requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const at = (codes: string[]) => [visit, otherVisit(codes), hospital, prescribed, elsewhere]
+    // Same code (I10): one prescription; the other hospital's record covers the rest of the slip.
+    expect(inUse(at(['I10']), '2026-10-10')).toEqual(['elsewhere'])
+    expect(inUse(at(['I10']), '2026-11-23')).toEqual(['elsewhere'])
+    // A different code, or no diagnosis recorded: another prescription, both in use.
+    expect(inUse(at(['E78.5']), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+    expect(inUse(at([]), '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
+  })
 })
