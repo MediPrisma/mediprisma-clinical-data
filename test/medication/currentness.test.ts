@@ -151,6 +151,8 @@ describe('chronic slip supply covers every fill', () => {
     expect(medicationExpectedEnd(noted)).toBe('2026-11-23')
     expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(兩個月)' }] })).toBe('2026-10-26')
     expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(二個月)' }] })).toBe('2026-10-26')
+    // A stated 0 refills is one fill, the remark notwithstanding.
+    expect(medicationExpectedEnd({ ...noted, dispenseRequest: { ...noted.dispenseRequest, numberOfRepeatsAllowed: 0 } })).toBe('2026-09-28')
   })
 
   it('still ends the fill a slip dispensed at its own supply', () => {

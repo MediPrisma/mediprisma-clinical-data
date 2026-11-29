@@ -172,6 +172,16 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-09-28').sort()).toEqual(['elsewhere', 'hospital', 'self-paid'])
   })
 
+  it('reads the institution from the visit when an order records no prescriber', () => {
+    const bare = (order: any) => ({ ...order, requester: undefined })
+    const visitAt = (id: string, provider: string) => ({ ...structuredClone(visit), id, serviceProvider: { display: provider } })
+    const short = { ...structuredClone(acute), id: 'short', authoredOn: '2026-09-15', medicationCodeableConcept: nhi('SYNTHETIC1'),
+      encounter: { reference: 'Encounter/visit-b' } }
+    const resources = [visit, visitAt('visit-b', '合成區域醫院'), bare(hospital), bare(short)]
+    expect(inUse(resources, '2026-09-18').sort()).toEqual(['hospital', 'short'])
+    expect(inUse(resources, '2026-10-10')).toEqual(['hospital'])
+  })
+
   it('keeps another hospital the same day apart, and an order that states no refills at its own supply', () => {
     const sameDay = { ...structuredClone(slip), id: 'same-day-elsewhere', meta: cloud, encounter: { reference: 'Encounter/other' },
       requester: { display: '合成區域醫院' }, courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }

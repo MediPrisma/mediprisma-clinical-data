@@ -52,7 +52,9 @@ function products(order: Resource, medications: Map<string, Resource>): string[]
     .map((coding: any) => `code|${normalized(coding.code)}`)
 }
 
-const institutionOf = (order: Resource) => organizationInstitutionName(String(order.requester?.display ?? '').normalize('NFKC'))
+// The prescriber, failing one the institution of the visit it was written at.
+const institutionOf = (order: Resource, encounters: Map<string, Resource>) => organizationInstitutionName(String(order.requester?.display
+  || encounters.get(order.encounter?.reference)?.serviceProvider?.display || '').normalize('NFKC'))
 // A pharmacy dispenses a slip; it never writes one. No recorded requester says nothing.
 const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
@@ -63,6 +65,8 @@ const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient &&
 
 /** Sets `_chronicSlipSupplyEnd` on a slip's drugs (A) and the later fills (B) linked to them. */
 export function linkChronicSlipFills(resources: Resource[]): Resource[] {
+  const encounters = new Map(resources.filter(resource => resource.resourceType === 'Encounter')
+    .map(resource => [`Encounter/${resource.id}`, resource]))
   const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
     .map(resource => [`Medication/${resource.id}`, resource]))
   const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
@@ -75,7 +79,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const product = products(order, medications)
     if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
     fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
-      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order), visit: order.encounter?.reference,
+      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order, encounters), visit: order.encounter?.reference,
       refillOf: medicationRefillDispenseDay(order) ? medicationClinicalDay(order.authoredOn) : undefined,
       recordedEnd: !!medicationRecordedTreatmentEnd(order) })
   }
