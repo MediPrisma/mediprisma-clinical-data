@@ -11,8 +11,16 @@
 // covers what remains of the slip, so one record of the drug is in use at a
 // time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
 // drug of B not in A is its own prescription, and so is the same drug written
-// at another hospital. "In A" is the same NHI code.
+// at another hospital.
+//
+// "In A" is the same NHI code, or the same ingredient, strength and dose form
+// by the NHI drug master (owner 2026-11-29：「領藥處跟開藥處可能同成分的藥用的是不同
+// 的廠牌，這樣也能被辨識嗎？」): unless the slip says 不得替代, a pharmacist may
+// dispense another maker's product of the same ingredient, strength and dose
+// form (三同), and each maker has its own NHI code. Without both terminology
+// fields a record matches by its code alone.
 import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
+import { medicationDrugTerminology } from './medication-knowledge'
 import { organizationInstitutionName } from './source-complement'
 import { chronicSlipFills, isNhiDrugCodeSystem } from './source'
 import { medicationExpectedEnd, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay, medicationSupplyStart, normalizeClinicalStatus } from './supply-window'
@@ -35,7 +43,7 @@ interface Fill {
   fillEnd: string
   fillDays: number
   slipEnd: string
-  /** NHI codes. */
+  /** NHI codes, and the 三同 key when the drug master gives one. */
   products: string[]
   institution: string
   visit?: string
@@ -46,10 +54,13 @@ interface Fill {
 
 const normalized = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase() : ''
 
-function products(order: Resource, medications: Map<string, Resource>): string[] {
+function products(order: Resource, medications: Map<string, Resource>, knowledge: Map<string, Resource>): string[] {
   const concept = order.medicationCodeableConcept ?? medications.get(order.medicationReference?.reference)?.code
-  return (concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding?.system) && coding.code)
+  const codes = (concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding?.system) && coding.code)
     .map((coding: any) => `code|${normalized(coding.code)}`)
+  const terminology = order.drugTerminology ?? medicationDrugTerminology(order, knowledge)
+  const ingredient = normalized(terminology?.ingredientText), doseForm = normalized(terminology?.doseForm)
+  return ingredient && doseForm ? [...codes, `same|${ingredient}|${doseForm}`] : codes
 }
 
 const institutionOf = (order: Resource) => organizationInstitutionName(String(order.requester?.display ?? '').normalize('NFKC'))
@@ -65,6 +76,8 @@ const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient &&
 export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
     .map(resource => [`Medication/${resource.id}`, resource]))
+  const knowledge = new Map(resources.filter(resource => resource.resourceType === 'MedicationKnowledge')
+    .map(resource => [resource.id, resource]))
   const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
   orders.forEach(order => { delete order._chronicSlipSupplyEnd })
   const fills: Fill[] = []
@@ -72,7 +85,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const start = medicationClinicalDay(medicationSupplyStart(order))
     const fillEnd = medicationFillEnd(order)
     const slipEnd = medicationExpectedEnd(order)
-    const product = products(order, medications)
+    const product = products(order, medications, knowledge)
     if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
     fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
       fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order), visit: order.encounter?.reference,
