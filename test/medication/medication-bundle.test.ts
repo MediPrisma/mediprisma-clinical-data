@@ -182,6 +182,25 @@ describe('a chronic slip and its later fills', () => {
       .toEqual(['other-maker'])
     const stronger = await read(pharmacy('ten-mg', 'A044687100'), '2026-10-10')
     expect(stronger.filter((row) => !row.isInactive).map((row) => row.id).sort()).toEqual(['hospital', 'ten-mg'])
+
+  })
+
+  // Public NHI codes: A002589100 and A011041100 are the same chlordiazepoxide 5 MG + clidinium 2.5 MG 糖衣錠, the drug master
+  // listing the two ingredients in opposite order; B024978414 is a 持續性 (LA) 點眼液 and A045062421 a plain one, both
+  // CARTEOLOL HCL 10 MG/ML 點眼液劑.
+  it('matches a compound whatever order its ingredients are listed in, never a modified-release product with a plain one', async () => {
+    const pharmacy = (id: string, code: string) => ({ ...structuredClone(slip), id, meta: cloud, authoredOn: '2026-09-29',
+      requester: { display: '合成社區藥局' }, courseOfTherapyType: undefined, medicationCodeableConcept: nhi(code),
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })
+    const read = async (prescribed: string, dispensed: string) => {
+      const { bundle: enriched } = await enrichBundleWithNhiDrugTerminology({ resourceType: 'Bundle', type: 'collection',
+        entry: [visit, { ...structuredClone(hospital), medicationCodeableConcept: nhi(prescribed) }, pharmacy('dispensed', dispensed)]
+          .map((resource) => ({ resource })) }, { recordedAt: '2026-11-29T00:00:00Z' })
+      return medicationCheckRowsFromBundle(enriched, { nowMs: Date.parse('2026-10-10T12:00:00+08:00') })
+        .filter((row) => !row.isInactive).map((row) => row.id).sort()
+    }
+    expect(await read('A002589100', 'A011041100')).toEqual(['dispensed'])
+    expect(await read('B024978414', 'A045062421')).toEqual(['dispensed', 'hospital'])
   })
 
   it('gives a self-paid drug recorded by name alone the slip it was written with, never a drug of another hospital that day', () => {
