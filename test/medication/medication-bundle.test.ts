@@ -249,4 +249,12 @@ describe('a chronic slip and its later fills', () => {
       expect(inUse(resources, '2026-09-20').sort()).toEqual(['first', 'second-fill'])
     }
   })
+
+  it('never lengthens a fill whose treatment end the source recorded', () => {
+    const recorded = { ...fill('fill-2', '2026-09-20'), dosageInstruction: [{ timing: { repeat: { boundsPeriod: { end: '2026-10-01' } } } }] }
+    const resources = [visit, hospital, cloudCopy, recorded, fill('fill-3', '2026-10-06')]
+    expect(inUse(resources, '2026-10-01')).toEqual(['fill-2'])
+    expect(inUse(resources, '2026-10-03')).toEqual([])
+    expect(inUse(resources, '2026-10-06')).toEqual(['fill-3'])
+  })
 })

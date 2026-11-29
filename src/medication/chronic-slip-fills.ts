@@ -159,9 +159,11 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     // A fill picked up early adds its supply after what the earlier fills left.
     const carried = medicationSupplyEndDay(chain.supplied < fill.start ? fill.start : dayAfter(chain.supplied), fill.fillDays)
     for (const previous of chain.steps[chain.steps.length - 1]) {
-      previous.order._chronicSlipSupplyEnd = earlier(chain.supplied, dayBefore(fill.start))
+      const handover = earlier(chain.supplied, dayBefore(fill.start))
+      previous.order._chronicSlipSupplyEnd = previous.recordedEnd ? earlier(previous.fillEnd, handover) : handover
     }
-    chain.supplied = carried ? later(carried, fill.fillEnd) : fill.fillEnd
+    // A recorded end is what this fill supplied; nothing carries past it.
+    chain.supplied = carried && !fill.recordedEnd ? later(carried, fill.fillEnd) : fill.fillEnd
     chain.slipEnd = later(chain.slipEnd, fill.slipEnd)
     chain.steps.push([fill])
   }
