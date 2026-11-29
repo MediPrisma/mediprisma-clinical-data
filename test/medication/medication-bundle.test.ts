@@ -23,4 +23,23 @@ describe('a Bundle read for the interaction check', () => {
     const firstInactive = rows.findIndex((row) => row.isInactive)
     if (firstInactive >= 0) expect(rows.slice(firstInactive).every((row) => row.isInactive)).toBe(true)
   })
+
+  it('leaves the Bundle it is given as it was, so reading it again pairs the same source records', () => {
+    const common = { resourceType: 'MedicationRequest', subject: { reference: 'Patient/synthetic' }, encounter: { reference: 'Encounter/one' },
+      authoredOn: '2026-09-17', intent: 'order',
+      identifier: [{ system: 'urn:oid:vgh.medication.order', value: 'synthetic-order', type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'PLAC' }] } }],
+      medicationCodeableConcept: { coding: [{ system: 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/medication-nhi-tw', code: 'SYNTHETIC1' }] } }
+    const paired = { entry: [
+      { resource: { ...structuredClone(common), id: 'hospital', meta: { source: 'ehr-fhir-bridge/scraper' }, status: 'unknown' } },
+      { resource: { ...structuredClone(common), id: 'cloud', meta: { source: 'https://medcloud2.nhi.gov.tw/' }, status: 'active',
+        dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } } },
+    ] }
+    const before = JSON.stringify(paired)
+    const first = medicationRecordsFromBundle(paired)
+    expect(first[0]._sourcePrescriptionRecords.map((record: any) => record.status)).toEqual(['unknown', 'active'])
+    expect(JSON.stringify(paired)).toBe(before)
+    medicationCheckRowsFromBundle(paired, { nowMs: Date.parse('2026-09-18T04:00:00Z') })
+    expect(medicationRecordsFromBundle(paired)[0]._sourcePrescriptionRecords.map((record: any) => record.status)).toEqual(['unknown', 'active'])
+    expect(JSON.stringify(paired)).toBe(before)
+  })
 })

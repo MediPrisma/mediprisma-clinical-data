@@ -22,9 +22,12 @@ type Resource = Record<string, any>
 
 /** The mapped medication records (medicationRecordOf), MedicationRequests then MedicationStatements, as parse() lists them. */
 export function medicationRecordsFromBundle(bundle: { entry?: unknown; timestamp?: unknown }): any[] {
+  // reconcileMedicationRequests writes onto the records it merges; 醫析 reconciles a cloned graph, so the
+  // caller's Bundle is copied here and a second read starts from the same source records.
   const resources = (Array.isArray(bundle.entry) ? bundle.entry : [])
     .map((entry: any) => entry?.resource)
     .filter((resource: unknown): resource is Resource => Boolean(resource) && typeof resource === 'object')
+    .map((resource) => structuredClone(resource))
   const entries = reconcileMedicationRequests(resources)
   const byType = (type: string) => entries.filter((resource) => resource.resourceType === type)
   const sourceCapturedAt = typeof bundle.timestamp === 'string' ? bundle.timestamp : undefined
