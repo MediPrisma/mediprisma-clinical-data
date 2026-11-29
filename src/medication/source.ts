@@ -54,6 +54,8 @@ const SLIP_MONTHS: Record<string, number> = { 2: 2, 3: 3, 二: 2, 兩: 2, 三: 3
 export function chronicSlipFills(medication: SlipMedication, durationDays: number | undefined): number | undefined {
   const repeats = medication.dispenseRequest?.numberOfRepeatsAllowed
   if (repeats === 1 || repeats === 2) return repeats + 1
+  // No refills stated outright: one fill, whatever the remark says.
+  if (repeats === 0) return undefined
   if (!durationDays || durationDays < 28 || durationDays > 31 || !Array.isArray(medication.note)) return undefined
   for (const note of medication.note) {
     const months = /^\s*慢[箋簽]\s*[（(]\s*([23二兩三])\s*個?月\s*[）)]\s*$/.exec(note?.text ?? '')?.[1]
