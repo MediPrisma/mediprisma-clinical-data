@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+# 與門診助理相同，不提交 lockfile（CI 以 --no-package-lock 安裝）
+package-lock.json

@@ -1,0 +1,70 @@
+# Release @mediprisma/clinical-data when package.json carries a version that has no
+# GitHub Release yet. Every other push to main is a no-op here.
+#
+# The package is a tarball attached to the release, not a registry package: 醫析 is a
+# public repo whose public build installs without any token, and GitHub Packages always
+# asks for one. Consumers depend on the tarball URL, and their lockfile pins its integrity:
+#   https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/vX.Y.Z/mediprisma-clinical-data-X.Y.Z.tgz
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Taipei
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Is this version released?
+        id: check
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "0.0.0" ]; then
+            echo "0.0.0 is the unreleased placeholder; nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released; nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install
+        if: steps.check.outputs.release == 'true'
+        run: npm install --no-audit --no-fund --no-package-lock
+
+      - name: Typecheck and test
+        if: steps.check.outputs.release == 'true'
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Pack and release
+        if: steps.check.outputs.release == 'true'
+        run: |
+          version=${{ steps.check.outputs.version }}
+          npm pack
+          file="mediprisma-clinical-data-$version.tgz"
+          test -f "$file"
+          sha256sum "$file"
+          gh release create "v$version" "$file" --target "$GITHUB_SHA" --title "v$version" \
+            --notes "安裝：\`npm install https://github.com/${GITHUB_REPOSITORY}/releases/download/v$version/$file\`"
