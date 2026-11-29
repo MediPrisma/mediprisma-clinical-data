@@ -17,7 +17,7 @@ export type {
 export { NHI_DRUG_TERMINOLOGY_MANIFEST }
 
 /**
- * `loadRows` receives the NHI drug codes this Bundle needs (upper case, possibly none) and must
+ * `loadRows` receives the NHI drug codes this Bundle needs (upper case, never an empty list) and must
  * return every row of the snapshot named by NHI_DRUG_TERMINOLOGY_MANIFEST.snapshotId for those
  * codes, each with its index in that snapshot. Rows from another snapshot, or a partial answer,
  * give a different enrichment. When `loadRows` throws, the report is 'unavailable' and the Bundle
@@ -31,7 +31,8 @@ export function enrichBundleWithNhiDrugTerminologyFromRows(
   return enrichBundleWithNhiDrugTerminologySource(
     {
       resolverFor: async (nhiDrugCodes) =>
-        createNhiDrugTerminologyLookup(NHI_DRUG_TERMINOLOGY_MANIFEST, await loadRows(nhiDrugCodes)),
+        // A chart with a source WHO ATC code only needs no row: the caller's store is not read.
+        createNhiDrugTerminologyLookup(NHI_DRUG_TERMINOLOGY_MANIFEST, nhiDrugCodes.length > 0 ? await loadRows(nhiDrugCodes) : []),
     },
     bundle,
     options,

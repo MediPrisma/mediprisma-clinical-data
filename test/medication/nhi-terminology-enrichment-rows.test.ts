@@ -88,6 +88,14 @@ describe('enrichment from caller-supplied snapshot rows', () => {
     expect(asked).toHaveLength(0)
   })
 
+  it('classifies a source WHO ATC code without reading rows, even when they cannot be read', async () => {
+    let calls = 0
+    const result = await enrichBundleWithNhiDrugTerminologyFromRows(bundles['a source WHO ATC code only'](), () => { calls += 1; throw new Error('store closed') }, { recordedAt })
+    expect(calls).toBe(0)
+    expect(result.report.sourceAtcFallbackCount).toBe(1)
+    expect(result).toEqual(await enrichBundleWithNhiDrugTerminology(bundles['a source WHO ATC code only'](), { recordedAt }))
+  })
+
   it('reports unavailable and keeps the Bundle when the rows cannot be read', async () => {
     const bundle = bundles['NHI codes: resolved, lower case, unknown, ambiguous and undated']()
     const result = await enrichBundleWithNhiDrugTerminologyFromRows(bundle, () => { throw new Error('store closed') }, { recordedAt })
