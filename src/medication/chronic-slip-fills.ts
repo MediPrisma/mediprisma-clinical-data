@@ -1,18 +1,18 @@
-// One drug's records within a chronic slip's period, read as one continuing
-// prescription (owner 2026-11-29：「三個月內後續一樣的藥 視為領藥不是重複用藥（但
-// 自購藥不會出現在後面的領藥，這點要注意，不需要名單100%一樣）」).
+// A chronic slip's drugs and their later dispensings, read as one continuing
+// prescription per drug. owner 2026-11-29：「三個月內後續一樣的藥 視為領藥不是重複用藥
+// （但自購藥不會出現在後面的領藥，這點要注意，不需要名單100%一樣）」、「應該說開藥有慢簽的
+// 那個診是A，領藥的是B，A>=B」.
 //
-// Per drug, by a shared NHI code: a later record of the same drug that starts
-// while an earlier one's slip still covers is a fill of it, not a second
-// prescription — a MediCloud later 慢連箋 fill, a pharmacy dispensing, or a
-// renewal at the same institution. Each record then covers its supply, after
-// what earlier fills left, until the next one starts; the latest covers what
-// remains of the slip. Only one record of the drug reads as in use at a time.
-// The same drug from another institution stays its own prescription, and a
-// drug with no later record keeps its whole slip: self-paid drugs are never
-// dispensed again, and inherit the fills of the slip written with them.
+// A is the visit that wrote the slip, B a later dispensing. A drug of B that is
+// in A (a shared NHI code) and starts within A's slip period is a fill of A's
+// record, not a second prescription: a MediCloud later 慢連箋 fill, a pharmacy
+// dispensing, a renewal at the same institution. Each record then covers its
+// supply, after what earlier fills left, until the next one starts; the latest
+// covers what remains of the slip, so one record of the drug is in use at a
+// time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
+// drug of B not in A, or written at another hospital, is its own prescription.
 import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
-import { chronicSlipFills, isNhiDrugCodeSystem, sourceSelfPurchase } from './source'
+import { chronicSlipFills, isNhiDrugCodeSystem } from './source'
 import { medicationExpectedEnd, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay, medicationSupplyStart, normalizeClinicalStatus } from './supply-window'
 
 type Resource = Record<string, any>
@@ -51,7 +51,7 @@ const institutionOf = (order: Resource) => String(order.requester?.display ?? ''
 const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
 
-/** Sets `_chronicSlipSupplyEnd` on each record of a drug that a chronic slip's period links, and on a self-paid drug written with a slip. */
+/** Sets `_chronicSlipSupplyEnd` on a slip's drugs (A) and the later fills (B) linked to them. */
 export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
     .map(resource => [`Medication/${resource.id}`, resource]))
@@ -69,9 +69,10 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       refillOf: medicationRefillDispenseDay(order) ? medicationClinicalDay(order.authoredOn) : undefined,
       recordedEnd: !!medicationRecordedTreatmentEnd(order) })
   }
-  // A self-paid drug is not dispensed again; it lasts as long as the slip written with it.
+  // A drug of A with no fill count of its own (a self-paid one, never dispensed
+  // again) lasts as long as the slip written with it, when each fill is as long.
   for (const fill of fills) {
-    if (sourceSelfPurchase(fill.order) !== true || fill.recordedEnd || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
+    if (fill.recordedEnd || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
     const slip = fills.find(other => other !== fill && other.patient === fill.patient && other.written === fill.written
       && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd)
     const total = slip && chronicSlipFills(slip.order, slip.fillDays)
@@ -84,7 +85,9 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   for (const fill of fills) {
     const chain = chains.find(({ head, members, slipEnd }) => head.patient === fill.patient
       && head.codes.some(code => fill.codes.includes(code)) && fill.start > members[members.length - 1].start
-      && (fill.refillOf ? fill.refillOf === head.written : fill.start <= slipEnd && mayFill(head, fill)))
+      && (fill.refillOf ? fill.refillOf === head.written
+        // Only a slip's drug has later fills; any other record is its own prescription.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && mayFill(head, fill)))
     if (!chain) {
       chains.push({ head: fill, members: [fill], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
       continue

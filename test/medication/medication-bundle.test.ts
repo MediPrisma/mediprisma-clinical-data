@@ -141,4 +141,24 @@ describe('a chronic slip and its later fills', () => {
       courseOfTherapyType: undefined, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
     expect(inUse([visit, hospital, cloudCopy, elsewhere], '2026-10-10').sort()).toEqual(['elsewhere', 'hospital'])
   })
+
+  // owner 2026-11-29：「應該說開藥有慢簽的那個診是A，領藥的是B，A>=B」
+  it('links only the drugs of A: a drug of B not in A, or a later record of a drug never on a slip, is its own prescription', () => {
+    const pharmacy = (id: string, code: string, day: string) => ({ ...structuredClone(slip), id, meta: cloud, authoredOn: day,
+      requester: { display: '合成社區藥局' }, courseOfTherapyType: undefined, medicationCodeableConcept: nhi(code),
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })
+    // A: the slip, and a drug written at the same visit with no fill count of its own.
+    const unmarked = { ...structuredClone(slip), id: 'unmarked', meta: { source: 'ehr-fhir-bridge/scraper' }, courseOfTherapyType: undefined,
+      medicationCodeableConcept: nhi('SYNTHETIC-D'), dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    // B: the slip's drug, and a drug A did not have.
+    const resources = [visit, hospital, cloudCopy, unmarked, pharmacy('fill-2', 'SYNTHETIC1', '2026-09-29'), pharmacy('new-drug', 'SYNTHETIC-E', '2026-09-29')]
+    expect(inUse(resources, '2026-10-10').sort()).toEqual(['fill-2', 'new-drug', 'unmarked'])
+    expect(inUse(resources, '2026-11-23').sort()).toEqual(['fill-2', 'unmarked'])
+    // The drug not in A runs its own 28 days.
+    expect(read(resources, '2026-10-27').find((row) => row.id === 'new-drug')?.isInactive).toBe(true)
+    // A 7-day order renewed while it ran is not a slip: both records keep their own supply, as before.
+    const short = { ...structuredClone(acute), id: 'short', authoredOn: '2026-09-01' }
+    const renewed = { ...structuredClone(acute), id: 'renewed', authoredOn: '2026-09-05' }
+    expect(inUse([visit, short, renewed], '2026-09-06').sort()).toEqual(['renewed', 'short'])
+  })
 })
