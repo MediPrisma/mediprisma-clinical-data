@@ -67,7 +67,9 @@ function products(order: Resource, medications: Map<string, Resource>, knowledge
   // The dose form field leaves out the release (持續性點眼液 and 點眼液 are both 點眼液劑); the product name says it.
   const names = [terminology?.officialNameZh, terminology?.officialNameEn, concept?.text, ...(concept?.coding ?? []).map((coding: any) => coding?.display)]
     .map(normalized).filter(Boolean)
-  if (!ingredient || !doseForm || !names.length) return codes
+  // Insulins of one ingredient and strength still differ by premix ratio (Mix 25, Mix 50), which the
+  // drug master does not record: they match by their own code only.
+  if (!ingredient || !doseForm || !names.length || ingredient.includes('INSULIN')) return codes
   const release = names.some(name => MODIFIED_RELEASE.test(name)) ? 'modified' : 'plain'
   return [...codes, `same|${ingredient}|${doseForm}|${release}`]
 }
