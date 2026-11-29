@@ -254,6 +254,14 @@ describe('a chronic slip and its later fills', () => {
     expect(read(withMorning, '2026-10-01').find((row) => row.id === 'fill-2')?.isInactive).toBe(true)
   })
 
+  it('keeps a short acute order of the same drug at the same hospital as its own prescription', () => {
+    const acuteSame = { ...structuredClone(hospital), id: 'acute-same', authoredOn: '2026-09-10', courseOfTherapyType: { coding: [{ code: 'acute' }] },
+      dispenseRequest: { expectedSupplyDuration: { value: 7, code: 'd' }, numberOfRepeatsAllowed: 0 } }
+    const resources = [visit, hospital, acuteSame]
+    expect(inUse(resources, '2026-09-10').sort()).toEqual(['acute-same', 'hospital'])
+    expect(inUse(resources, '2026-09-17')).toEqual(['hospital'])
+  })
+
   it("hands a renewed slip's own later fill the renewal's supply", () => {
     const renewal = { ...structuredClone(hospital), id: 'renewal', authoredOn: '2026-11-20' }
     const renewalFill = { ...structuredClone(renewal), id: 'renewal-fill', meta: cloud, extension: [{ url: REFILL_DAY, valueString: '2026-12-18' }] }
