@@ -54,7 +54,7 @@ interface Fill {
 
 const normalized = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase() : ''
 
-const MODIFIED_RELEASE = /持續性|持續釋放|長效|緩釋|徐放|控釋|延長釋放|延遲釋放|腸溶|(?:LA|SR|XR|ER|CR|XL|CD|MR|LP|PR|DR|EC|ZOK|RETARD|DEPOT|PROLONGED|EXTENDED|SUSTAINED|CONTROLLED|MODIFIED|DELAYED)/
+const MODIFIED_RELEASE = /持續|長效|緩釋|徐放|控釋|延長釋放|延遲釋放|腸溶|\b(?:LA|SR|XR|ER|CR|XL|CD|MR|LP|PR|DR|EC|ZOK|RETARD|DEPOT|PROLONGED|EXTENDED|SUSTAINED|CONTROLLED|MODIFIED|DELAYED)\b/
 
 function products(order: Resource, medications: Map<string, Resource>, knowledge: Map<string, Resource>): string[] {
   const concept = order.medicationCodeableConcept ?? medications.get(order.medicationReference?.reference)?.code
