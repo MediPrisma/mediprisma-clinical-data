@@ -140,6 +140,7 @@ export function medicationRecordOf(fhirResource: any): any {
     _encounterInferred: request._encounterInferred,
     _sourceRecordComparison: request._sourceRecordComparison,
     _sourcePrescriptionRecords: request._sourcePrescriptionRecords,
+    _chronicSlipSupplyEnd: request._chronicSlipSupplyEnd,
     sourceSystem: 'fhir',
     sourceId: fhirResource.id
   }

@@ -43,3 +43,60 @@ describe('a Bundle read for the interaction check', () => {
     expect(JSON.stringify(paired)).toBe(before)
   })
 })
+
+// One 28 天 × 3 slip written 2026-09-01 at 臺北榮總 (hospital order and its MediCloud copy), the fills a
+// pharmacy dispensed later (MediCloud lists them under the same visit), and an unrelated 7-day order.
+describe('a chronic slip and its later fills', () => {
+  const REFILL_DAY = 'https://cloud-wildcatch.invalid/fhir/StructureDefinition/medcloud-source-medication-end-date'
+  const nhi = (code: string) => ({ coding: [{ system: 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/medication-nhi-tw', code }] })
+  const slip = { resourceType: 'MedicationRequest', subject: { reference: 'Patient/synthetic' }, encounter: { reference: 'Encounter/visit' },
+    authoredOn: '2026-09-01', intent: 'order', status: 'active', requester: { display: '臺北榮總' },
+    courseOfTherapyType: { coding: [{ code: 'continuous' }] }, medicationCodeableConcept: nhi('SYNTHETIC1'),
+    dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 2 } }
+  const cloud = { source: 'https://medcloud2.nhi.gov.tw/' }
+  const visit = { resourceType: 'Encounter', id: 'visit', class: { code: 'AMB' }, subject: { reference: 'Patient/synthetic' },
+    period: { start: '2026-09-01' }, serviceProvider: { display: '臺北榮總' }, status: 'finished' }
+  const hospital = { ...structuredClone(slip), id: 'hospital', meta: { source: 'ehr-fhir-bridge/scraper' } }
+  const cloudCopy = { ...structuredClone(slip), id: 'cloud-copy', meta: cloud }
+  const fill = (id: string, day: string) => ({ ...structuredClone(slip), id, meta: cloud, extension: [{ url: REFILL_DAY, valueString: day }] })
+  const acute = { ...structuredClone(slip), id: 'acute', meta: cloud, courseOfTherapyType: undefined, medicationCodeableConcept: nhi('SYNTHETIC2'),
+    dispenseRequest: { expectedSupplyDuration: { value: 7, code: 'd' } } }
+  const read = (resources: any[], day: string) => medicationCheckRowsFromBundle({ entry: resources.map((resource) => ({ resource })) },
+    { nowMs: Date.parse(`${day}T12:00:00+08:00`) })
+  const inUse = (resources: any[], day: string) => read(resources, day).filter((row) => !row.isInactive).map((row) => row.id)
+
+  it('keeps a slip with no later fill in use through day 84, its row ending with the fill it dispensed', () => {
+    const resources = [visit, hospital, cloudCopy, acute]
+    expect(inUse(resources, '2026-09-29')).toEqual(['hospital'])
+    expect(inUse(resources, '2026-11-23')).toEqual(['hospital'])
+    expect(inUse(resources, '2026-11-24')).toEqual([])
+    // The interaction check adds the later fills itself (stillCoveredUntil), so the row keeps one fill's end.
+    expect(read(resources, '2026-10-10').find((row) => row.id === 'hospital')).toMatchObject({ endDateIso: '2026-09-28', chronicFills: 3 })
+  })
+
+  it('reads the slip and a later fill as one medicine in use, never two', () => {
+    const resources = [visit, hospital, cloudCopy, fill('fill-2', '2026-09-29'), acute]
+    for (const day of ['2026-09-15', '2026-09-28']) expect(inUse(resources, day)).toEqual(['hospital'])
+    // The later fill takes over the day it was dispensed and covers what remains of the slip.
+    for (const day of ['2026-09-29', '2026-10-27', '2026-11-23']) expect(inUse(resources, day)).toEqual(['fill-2'])
+    expect(inUse(resources, '2026-11-24')).toEqual([])
+    const rows = read(resources, '2026-10-10')
+    expect(rows.find((row) => row.id === 'hospital')).toMatchObject({ endDateIso: '2026-09-28', chronicFills: 3, isInactive: true })
+    expect(rows.find((row) => row.id === 'fill-2')).toMatchObject({ endDateIso: '2026-10-26', dispensedOnIso: '2026-09-29' })
+    expect(rows.find((row) => row.id === 'fill-2')?.chronicFills).toBeUndefined()
+  })
+
+  it('hands over from fill to fill, also when only MediCloud recorded the slip', () => {
+    const resources = [visit, hospital, cloudCopy, fill('fill-2', '2026-09-29'), fill('fill-3', '2026-10-27'), acute]
+    expect(inUse(resources, '2026-10-26')).toEqual(['fill-2'])
+    expect(inUse(resources, '2026-10-27')).toEqual(['fill-3'])
+    expect(inUse(resources, '2026-11-23')).toEqual(['fill-3'])
+    expect(inUse([visit, cloudCopy, fill('fill-2', '2026-09-29')], '2026-10-10')).toEqual(['fill-2'])
+  })
+
+  it('leaves another drug written the same day alone', () => {
+    const resources = [visit, hospital, cloudCopy, fill('fill-2', '2026-09-29'), acute]
+    expect(inUse(resources, '2026-09-07').sort()).toEqual(['acute', 'hospital'])
+    expect(read(resources, '2026-09-07').find((row) => row.id === 'acute')).toMatchObject({ endDateIso: '2026-09-07', isInactive: false })
+  })
+})

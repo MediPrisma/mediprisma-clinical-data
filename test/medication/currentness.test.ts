@@ -9,6 +9,7 @@ import {
   isMedicationCurrentlyInUse,
   isMedicationCurrentnessUncertain,
   medicationExpectedEnd,
+  medicationFillEnd,
 } from '../../src'
 
 const NOW = new Date('2026-09-11T12:00:00+08:00').getTime()
@@ -148,6 +149,12 @@ describe('chronic slip supply covers every fill', () => {
     const noted = { status: 'unknown', authoredOn: '2026-09-01', note: [{ text: '慢簽(三個月)' }],
       dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
     expect(medicationExpectedEnd(noted)).toBe('2026-11-23')
+    expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(兩個月)' }] })).toBe('2026-10-26')
+    expect(medicationExpectedEnd({ ...noted, note: [{ text: '慢箋(二個月)' }] })).toBe('2026-10-26')
+  })
+
+  it('still ends the fill a slip dispensed at its own supply', () => {
+    expect(medicationFillEnd(slip)).toBe('2026-09-28')
   })
 
   it('counts a later fill from its own dispense day once, not all fills again', () => {

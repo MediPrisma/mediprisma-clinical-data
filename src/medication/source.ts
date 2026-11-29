@@ -63,5 +63,5 @@ export function chronicSlipFills(medication: SlipMedication, durationDays: numbe
 }
 
 export function hasExplicitChronicNote(medication: NotedMedication): boolean {
-  return Array.isArray(medication.note) && medication.note.some((note) => /^\s*(?:處方(?:類型|種類)\s*[:：]\s*)?(?:慢[箋簽]|慢性處方[箋簽])(?:\s*[:：]\s*(?:是|Y|1))?(?:\s*[（(]\s*(?:\d+|[一二三四五六七八九十]+)\s*個?月\s*[）)])?\s*$/i.test(note?.text ?? ''))
+  return Array.isArray(medication.note) && medication.note.some((note) => /^\s*(?:處方(?:類型|種類)\s*[:：]\s*)?(?:慢[箋簽]|慢性處方[箋簽])(?:\s*[:：]\s*(?:是|Y|1))?(?:\s*[（(]\s*(?:\d+|[一二兩三四五六七八九十]+)\s*個?月\s*[）)])?\s*$/i.test(note?.text ?? ''))
 }

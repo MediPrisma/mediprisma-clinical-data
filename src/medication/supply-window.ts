@@ -67,12 +67,24 @@ export function medicationExpectedStartTimestamp(medication: any): number {
 /** End of the inclusive coverage interval; fractional durations keep their
  * exact elapsed time, while whole-day supplies cover their final calendar day. */
 export function medicationExpectedEndTimestamp(medication: any): number | undefined {
+  return supplyEndTimestamp(medication, true)
+}
+
+/** The end of the fill this record dispensed alone: a chronic slip's later
+ * fills are not counted, which the interaction check adds itself. */
+export function medicationFillEnd(medication: any): string | undefined {
+  return medicationClinicalDay(supplyEndTimestamp(medication, false))
+}
+
+function supplyEndTimestamp(medication: any, wholeSlip: boolean): number | undefined {
   const dosage = medication?.dosageInstruction?.[0] || medication?.dosage?.[0]
   const explicitEnd = medicationRecordedTreatmentEnd(medication)
   const started = medicationSupplyStart(medication)
   const calendarEnd = (day: string) => {
     return medicationClinicalTimestamp(day.slice(0, 10)) + 86400000 - 1
   }
+  const linkedEnd = medication?._chronicSlipSupplyEnd
+  if (wholeSlip && typeof linkedEnd === 'string' && isParsableDay(linkedEnd)) return calendarEnd(linkedEnd)
   if (explicitEnd) {
     return explicitEnd.length === 10 ? calendarEnd(explicitEnd) : medicationClinicalTimestamp(explicitEnd)
   }
@@ -92,7 +104,7 @@ export function medicationExpectedEndTimestamp(medication: any): number | undefi
   }
   if (!started) return undefined
   if (Number.isInteger(days) && !isElapsedDuration(duration)) {
-    const endDay = medicationSupplyEndDay(medicationClinicalDay(started), days * chronicSlipSupplyFills(medication, days))
+    const endDay = medicationSupplyEndDay(medicationClinicalDay(started), days * (wholeSlip ? chronicSlipSupplyFills(medication, days) : 1))
     return endDay ? calendarEnd(endDay) : undefined
   }
   const startMs = medicationClinicalTimestamp(started)

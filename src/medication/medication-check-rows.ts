@@ -9,7 +9,7 @@ import { hospitalMedicationDisplayName, resolveHospitalMedicationName, type Hosp
 import { vghtpeMedicationIdentityCodes } from './hospital-medication-index'
 import { isChronicPrescription, medicationClinicalIdentityKey } from './identity'
 import { assessMedicationCurrentness } from './currentness'
-import { durationToDays, medicationExpectedEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay } from './supply-window'
+import { durationToDays, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay } from './supply-window'
 import { medicationClinicalDay } from './calendar'
 import { chronicSlipFills, hasExplicitChronicNote, isMedcloudSource, isNhiDrugCodeSystem, isVghtpeSource } from './source'
 import { routeDisplayText } from './route-display'
@@ -147,7 +147,7 @@ export function medicationCheckRow(source: any, idx: number, options: Medication
     if (!Number.isNaN(end.getTime())) endDateIso = isoCalendarDay(explicitEndDateRaw)
   } else if (startDateRaw && durationDays && hasDurationEvidence) {
     const start = new Date(startDateRaw)
-    if (!Number.isNaN(start.getTime())) endDateIso = medicationExpectedEnd(med)
+    if (!Number.isNaN(start.getTime())) endDateIso = medicationFillEnd(med)
   } else if (stopDateRaw) {
     const end = new Date(stopDateRaw)
     if (!Number.isNaN(end.getTime())) endDateIso = isoCalendarDay(stopDateRaw)
