@@ -1,6 +1,6 @@
 import { sha1 } from "js-sha1";
 import { ATC_HIERARCHY_MANIFEST } from "./atc-hierarchy";
-import { NHI_DRUG_TERMINOLOGY_MANIFEST } from "./snapshot";
+import { NHI_DRUG_TERMINOLOGY_MANIFEST } from "./manifest";
 import {
 	ATC_CODE_SYSTEM,
 	NHI_DRUG_CODE_SYSTEM,
