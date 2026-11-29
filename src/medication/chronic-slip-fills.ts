@@ -168,8 +168,11 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
         : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && mayFill(head, fill, diagnoses)))
-    // A fill from the institution that wrote a slip belongs to that slip before another sharing a diagnosis.
-    const chain = candidates.find(({ head }) => !!fill.institution && head.institution === fill.institution) ?? candidates[0]
+    // A later fill that names the visit of its slip belongs to that slip; failing one, a fill from the
+    // institution that wrote a slip belongs to it before another sharing a diagnosis.
+    const chain = candidates.find(({ steps }) => !!fill.refillOf && !!fill.visit
+      && steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && member.visit === fill.visit))
+      ?? candidates.find(({ head }) => !!fill.institution && head.institution === fill.institution) ?? candidates[0]
     if (!chain) {
       chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd, diagnoses: new Set(fill.diagnoses) })
       continue
