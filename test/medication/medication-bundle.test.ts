@@ -207,6 +207,10 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-10-01')).toEqual(['fill-2'])
     expect(inUse(resources, '2026-10-03')).toEqual([])
     expect(inUse(resources, '2026-10-06')).toEqual(['fill-3'])
+    // A recorded end time keeps its hour: ended by the afternoon of that day.
+    const morning = { ...recorded, dosageInstruction: [{ timing: { repeat: { boundsPeriod: { end: '2026-10-01T08:00:00+08:00' } } } }] }
+    const withMorning = [visit, hospital, cloudCopy, morning, fill('fill-3', '2026-10-06')]
+    expect(read(withMorning, '2026-10-01').find((row) => row.id === 'fill-2')?.isInactive).toBe(true)
   })
 
   it("hands a renewed slip's own later fill the renewal's supply", () => {
