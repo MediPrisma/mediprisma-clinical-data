@@ -15,6 +15,8 @@
 
 0.1.0：用藥整理已從 `mediprisma-app` 原樣搬入（MediPrisma/mediprisma-clinical-data#1）。
 
+0.2.0：醫析匯入時的用藥加註、院內與雲端配對與送檢用藥列也搬入（owner 2026-11-29：「A' 只搬用藥」，mediprisma-ai-assistant#435），門診助理對同一份 bundle 送出與醫析安全分頁相同的交互作用請求。臨床來源圖、病人範圍與門診合併仍在醫析。
+
 | 模組 | 內容 | 原本在醫析 |
 | --- | --- | --- |
 | `medication/partition` | 處方與健保餘藥（IMUE0120）分開 | `features/clinical-summary/medications/utils/remaining-supply.ts` |
@@ -23,15 +25,22 @@
 | `medication/source` | 北榮／雲端來源、健保碼系統、自購與慢箋註記 | `src/shared/utils/clinical-source-identity.ts` 等 |
 | `medication/identity`、`hospital-medication-index`、`hospital-medication-names` | 藥的身分鍵、北榮品項的健保碼與成分、院內品名對成分 | `src/shared/utils/fhir-display-helpers.ts` 等 |
 | `medication/source-complement`、`comparison-projection` | 院內與雲端同一張處方：以院內為準、補上雲端的看診資訊 | `src/shared/utils/medication-*.ts` |
+| `vendor/nhi-drug-terminology`（子路徑 `/nhi-drug-terminology`） | 健保藥典快照與解析（`@nhi-fhir-bridge/nhi-drug-terminology` 0.2.0 原樣） | `vendor/nhi-fhir-bridge-nhi-drug-terminology/` |
+| `medication/vghtpe-identity-marking`、`nhi-terminology-enrichment`（子路徑 `/enrichment`） | 北榮院內用藥索引身分標記、健保藥典加註（MedicationKnowledge） | `src/infrastructure/fhir/services/*-enrichment*.ts`、`data/vghtpe-medication-index.generated.json` |
+| `medication/nhi-dictionary-errata`、`medication-knowledge`、`terminology-types` | 藥典勘誤、從 MedicationKnowledge 讀成分與 ATC | `src/infrastructure/fhir/nhi-dictionary-errata.ts`、`local-bundle.service.ts` |
+| `medication/medication-reconciliation`、`hospital-medication-product-match` | 院內與雲端同一張處方的配對與合併 | `src/infrastructure/fhir/services/` 同名檔 |
+| `medication/medication-records` | parse() 的用藥步驟與 toMedication | `local-bundle.service.ts`、`mappers/fhir.mapper.ts` |
+| `medication/route-display`、`duration-helpers`、`localized-text`、`frequency-text` | 送檢列讀的途徑縮寫、天數、藥名、SIG 頻次 | `src/shared/utils/route-display.ts` 等 |
+| `medication/medication-check-rows`、`medication-bundle` | 送檢用藥列（`medicationCheckRowsFromBundle`），與醫析 `useMedicationRows` 送檢欄位相同 | `features/clinical-summary/medications/hooks/useMedicationRows.ts` |
 
-院內與雲端的配對本身在醫析匯入時進行（`_sourceRecordComparison`、`_sourcePrescriptionRecords`），本套件讀它的結果。
+醫析以對照測試鎖住：每份用藥 fixture 經醫析完整管線與經 `medicationCheckRowsFromBundle` 的送檢內容相同。
 
 ## 安裝
 
 醫析是公開 repo，公開建置不帶權杖，所以本套件不發到 GitHub Packages，而是附在 GitHub Release 上：
 
 ```
-npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.1.0/mediprisma-clinical-data-0.1.0.tgz
+npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.2.0/mediprisma-clinical-data-0.2.0.tgz
 ```
 
 lockfile 會記下 tarball 的 integrity。`package.json` 的版本改成尚未發過的版本並合進 `main`，`release.yml` 就會建 tag 與 Release。
