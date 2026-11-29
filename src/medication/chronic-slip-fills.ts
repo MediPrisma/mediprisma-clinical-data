@@ -116,12 +116,15 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       copyOf.slipEnd = later(copyOf.slipEnd, fill.slipEnd)
       continue
     }
-    const chain = chains.find(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
+    const candidates = chains.filter(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
       && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf) && mayFill(head, fill)
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
         : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && mayFill(head, fill)))
+    // A later fill that names the visit of its slip belongs to that slip.
+    const chain = candidates.find(({ steps }) => !!fill.refillOf && !!fill.visit
+      && steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && member.visit === fill.visit)) ?? candidates[0]
     if (!chain) {
       chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
       continue
