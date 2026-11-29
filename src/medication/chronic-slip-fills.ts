@@ -138,7 +138,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || isAcute(fill.order)
     if (fill.recordedEnd || ownCount || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
     const slip = fills.find(other => other !== fill && sameVisit(other, fill)
-      && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd)
+      // Only an order whose own record gives its fills; never one that took them from the slip.
+      && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd && !!chronicSlipFills(other.order, other.fillDays))
     const total = slip && chronicSlipFills(slip.order, slip.fillDays)
     const end = total && medicationSupplyEndDay(fill.start, fill.fillDays * total)
     if (end) { fill.slipEnd = end; fill.order._chronicSlipSupplyEnd = end }
