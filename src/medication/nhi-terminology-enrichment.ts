@@ -28,10 +28,8 @@ const WHO_ATC_CODE_SYSTEM = 'http://www.whocc.no/atc'
 
 const ATC_HIERARCHY_TAG_SYSTEM =
   'https://nhi-fhir-bridge.github.io/CodeSystem/atc-hierarchy-snapshot'
-export const NHI_DRUG_ENRICHMENT_POLICY_TAG_SYSTEM =
-  'https://mediprisma.app/fhir/CodeSystem/nhi-drug-enrichment-policy'
-export const NHI_DRUG_ENRICHMENT_POLICY_VERSION =
-  'latest-covered-record-atc-levels-2-4-v5'
+import { NHI_DRUG_ENRICHMENT_POLICY_TAG_SYSTEM, NHI_DRUG_ENRICHMENT_POLICY_VERSION } from './nhi-enrichment-policy'
+export { NHI_DRUG_ENRICHMENT_POLICY_TAG_SYSTEM, NHI_DRUG_ENRICHMENT_POLICY_VERSION } from './nhi-enrichment-policy'
 
 type FhirResource = Record<string, unknown> & {
   resourceType?: string
