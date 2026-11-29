@@ -1,0 +1,9 @@
+{
+  // Typecheck of the source and tests, plus the test config.
+  // Emitting dist is tsconfig.build.json's job.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["vitest.config.ts", "src", "test"]
+}
