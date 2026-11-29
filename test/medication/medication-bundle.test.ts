@@ -257,4 +257,12 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-10-03')).toEqual([])
     expect(inUse(resources, '2026-10-06')).toEqual(['fill-3'])
   })
+
+  it("hands a renewed slip's own later fill the renewal's supply", () => {
+    const renewal = { ...structuredClone(hospital), id: 'renewal', authoredOn: '2026-11-20' }
+    const renewalFill = { ...structuredClone(renewal), id: 'renewal-fill', meta: cloud, extension: [{ url: REFILL_DAY, valueString: '2026-12-18' }] }
+    const resources = [visit, hospital, cloudCopy, renewal, renewalFill]
+    expect(inUse(resources, '2026-12-17')).toEqual(['renewal'])
+    expect(inUse(resources, '2026-12-18')).toEqual(['renewal-fill'])
+  })
 })
