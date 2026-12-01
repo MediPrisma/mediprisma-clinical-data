@@ -42,8 +42,9 @@ describe('backfillFromFormulary', () => {
     expect(ingredientsOf('NYSTATIN 100000 U/ML (UNIT')).toEqual([{ name: 'NYSTATIN', amount: '100000U/ML' }])
     expect(ingredientsOf('AMYLASE 66400 USP-U (USP+PROTASE (=PROTEOLYTIC ENZYME) 75000 USP-U (USP UNIT)+LIPASE 20000 USP-U (USP UNIT)'))
       .toEqual([{ name: 'AMYLASE', amount: '66400USP-U' }, { name: 'PROTASE', amount: '75000USP-U' }, { name: 'LIPASE', amount: '20000USP-U' }])
+    // The master lists vitamin A twice where the hospital files vitamin D3 (AC40096162): not read.
     expect(ingredientsOf('CALCIUM PHOSPHATE TRIBASIC =(CALCIUM PHOSPHATE) 103 MG/ML+VITAMIN A 8 UL/ML+VITAMIN A (VITAMIN A + VITAMIN D) 8 UL/ML'))
-      .toEqual([{ name: 'CALCIUM PHOSPHATE TRIBASIC', amount: '103MG/ML' }, { name: 'VITAMIN A', amount: '8UL/ML' }, { name: 'VITAMIN A', amount: '8UL/ML' }])
+      .toBeUndefined()
     expect(ingredientsOf('CARBIDOPA ANHYDROUS 25 MG+LEVODOPA 100 MG')).toHaveLength(2)
     // No amount to end on: not guessed.
     expect(ingredientsOf('HERBAL EXTRACT')).toBeUndefined()
@@ -75,6 +76,10 @@ describe('the committed index after the backfill', () => {
     expect(added.sourceSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(added.addedNames).toBeGreaterThan(0)
     expect(index.sourceSha256).not.toBe(added.identityTableSha256)
+  })
+
+  it('leaves out a product whose drug-master ingredients are garbled', () => {
+    expect((index.items as any[]).some(item => item.names.some((n: string) => n.startsWith('All-right calcium')))).toBe(false)
   })
 
   it('gives every ingredient a name and an amount', () => {
