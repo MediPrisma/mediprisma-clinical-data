@@ -32,7 +32,7 @@ export interface FormularyBackfillReport {
   considered: number
   added: { names: number; items: number }
   alreadyIndexed: number
-  excluded: { notProductName: number; splitPack: number; noCode: number; codeNotInMaster: number; nameContradicted: number; nameCollision: number }
+  excluded: { notProductName: number; splitPack: number; noCode: number; codeNotInMaster: number; ingredientsUnreadable: number; nameContradicted: number; nameCollision: number }
 }
 
 type MasterRow = readonly string[]
@@ -56,13 +56,33 @@ const FAMILY: Array<[RegExp, string]> = [[/陰道/, 'VAGINAL'], [/栓/, 'SUPPOSI
   [/耳/, 'EAR'], [/鼻/, 'NASAL'], [/吸入/, 'INHALATION'], [/注射/, 'INJ'], [/膠囊/, 'CAPSULE'], [/錠/, 'TABLET'],
   [/顆粒/, 'GRANULE'], [/(?:內服|口服).*(?:乳|懸|液)/, 'ORAL_LIQUID'], [/乳膏|乳劑/, 'CREAM'], [/軟膏/, 'OINTMENT'], [/凝膠|膏/, 'GEL'], [/液|糖漿|粉劑|懸液/, 'ORAL_LIQUID']]
 
-function identityOf(row: MasterRow): VghtpeMedicationIdentity {
-  const form = row[ROW_DOSE_FORM] ?? ''
-  const ingredients = norm(row[ROW_INGREDIENT]).split('+').map((part) => {
-    const amount = part.match(/([\d.]+)\s*([A-Z%]+(?:\/[\d.]*\s*[A-Z]+)?)\s*$/)
-    const name = (amount ? part.slice(0, amount.index) : part).replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
-    return { name, amount: amount ? `${amount[1]}${amount[2]}`.replace(/\s+/g, '') : '' }
+// An amount ends each ingredient: "103 MG/ML", "100000 U/ML", "66400 USP-U".
+const AMOUNT = /(\d[\d.,]*|\.\d+)\s*(USP-U|MCG|MG|UG|GM|G|ML|L|IU|UL|U|UNITS?|MEQ|MMOL|%)(?:\s*\/\s*(?:[\d.]+\s*)?(ML|GM|G|L))?$/
+// Asides are dropped, a cut-off one too ("NYSTATIN 100000 U/ML (UNIT").
+const bare = (text: string) => text.replace(/\([^)]*(?:\)|$)/g, ' ').replace(/[\s=]+$/, '').replace(/\s+/g, ' ').trim()
+
+/** The ingredients and amounts of a drug-master ingredient text, or undefined
+ *  when it cannot be read reliably. A "+" separates ingredients only after an
+ *  amount: SENNOSIDE A+B 12 MG is one ingredient, and a "+" inside an aside
+ *  ("VITAMIN A (VITAMIN A + VITAMIN D) 8 UL/ML") is part of it. */
+export function ingredientsOf(text: string): VghtpeMedicationIdentity['ingredients'] | undefined {
+  const parts: string[] = []
+  let current = ''
+  for (const piece of norm(text).split('+')) {
+    current = current ? `${current}+${piece}` : piece
+    if (AMOUNT.test(bare(current))) { parts.push(current); current = '' }
+  }
+  if (current || !parts.length) return undefined
+  const ingredients = parts.map((part) => {
+    const plain = bare(part)
+    const amount = plain.match(AMOUNT)!
+    return { name: plain.slice(0, amount.index).replace(/[\s=]+$/, '').trim(), amount: amount[0].replace(/\s+/g, '') }
   })
+  return ingredients.every(part => part.name) ? ingredients : undefined
+}
+
+function identityOf(row: MasterRow, ingredients: VghtpeMedicationIdentity['ingredients']): VghtpeMedicationIdentity {
+  const form = row[ROW_DOSE_FORM] ?? ''
   const pkg = packageOf(row)
   return {
     ingredients,
@@ -79,9 +99,9 @@ export function backfillFromFormulary(input: {
   const rows = new Map<string, MasterRow>(input.masterRows.map(row => [String(row[0]), row]))
   const taken = new Set(input.index.items.flatMap(item => item.names.map(hospitalMedicationNameKey)))
   const report: FormularyBackfillReport = { considered: 0, added: { names: 0, items: 0 }, alreadyIndexed: 0,
-    excluded: { notProductName: 0, splitPack: 0, noCode: 0, codeNotInMaster: 0, nameContradicted: 0, nameCollision: 0 } }
+    excluded: { notProductName: 0, splitPack: 0, noCode: 0, codeNotInMaster: 0, ingredientsUnreadable: 0, nameContradicted: 0, nameCollision: 0 } }
 
-  const candidates = new Map<string, { name: string; codes: string[]; row: MasterRow }[]>()
+  const candidates = new Map<string, { name: string; codes: string[]; row: MasterRow; identity: VghtpeMedicationIdentity }[]>()
   for (const item of input.formulary) {
     const name = item.englishName?.trim()
     if (!item.isActive || !name || !input.routes.includes(item.route ?? '')) continue
@@ -93,32 +113,40 @@ export function backfillFromFormulary(input: {
     if (!code) { report.excluded.noCode++; continue }
     const row = rows.get(code)
     if (!row) { report.excluded.codeNotInMaster++; continue }
+    const ingredients = ingredientsOf(row[ROW_INGREDIENT] ?? '')
+    if (!ingredients) { report.excluded.ingredientsUnreadable++; continue }
     const own = new Set([code, ...item.allNhiCodes.map(c => c.trim().toUpperCase())])
     const codes = [...own].filter(c => rows.has(c) && strictKey(rows.get(c)!) === strictKey(row)).sort()
-    if (hospitalNameContradictsIdentity(name, identityOf(row), codes.map(c => rows.get(c)!))) { report.excluded.nameContradicted++; continue }
+    const identity = identityOf(row, ingredients)
+    if (hospitalNameContradictsIdentity(name, identity, codes.map(c => rows.get(c)!))) { report.excluded.nameContradicted++; continue }
     const key = hospitalMedicationNameKey(name)
-    candidates.set(key, [...(candidates.get(key) ?? []), { name, codes, row }])
+    candidates.set(key, [...(candidates.get(key) ?? []), { name, codes, row, identity }])
   }
 
   const added = new Map<string, VghtpeMedicationIndexItem>()
   for (const claims of candidates.values()) {
     // Two hospital products filed under one name with different identities: neither is evidence.
     if (new Set(claims.map(claim => claim.codes.join(','))).size > 1) { report.excluded.nameCollision++; continue }
-    const { name, codes, row } = claims[0]!
+    const { name, codes, row, identity } = claims[0]!
     const existing = added.get(codes.join(','))
     if (existing) existing.names.push(name)
-    else added.set(codes.join(','), { names: [name], basis: 'dictionary-identity', ingredientText: norm(row[ROW_INGREDIENT]), nhiCodes: codes, identity: identityOf(row) })
+    else added.set(codes.join(','), { names: [name], basis: 'dictionary-identity', ingredientText: norm(row[ROW_INGREDIENT]), nhiCodes: codes, identity })
     report.added.names++
   }
   const items = [...added.values()].map(item => ({ ...item, names: item.names.sort() }))
   report.added.items = items.length
+  const formularySha256 = createHash('sha256').update(input.formularyBytes).digest('hex')
   return {
     index: {
       ...input.index,
+      // Marks and hospital-name versions carry sourceSha256: an index built from
+      // both sources must not read as the identity table's alone.
+      sourceSha256: createHash('sha256').update(`${input.index.sourceSha256}+${formularySha256}`).digest('hex'),
       items: [...input.index.items, ...items].sort((a, b) => a.names[0]!.localeCompare(b.names[0]!)),
       formularyBackfill: {
+        identityTableSha256: input.index.sourceSha256,
         source: 'VGH hospital drug file (tvgh_ddi_ingredients_and_atc_summary.json)',
-        sourceSha256: createHash('sha256').update(input.formularyBytes).digest('hex'),
+        sourceSha256: formularySha256,
         exportedOn: input.exportedOn, routes: [...input.routes], addedNames: report.added.names, addedItems: report.added.items,
       },
     },

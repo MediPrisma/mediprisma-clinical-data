@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import index from '../../src/medication/data/vghtpe-medication-index.generated.json'
-import { backfillFromFormulary, type FormularyItem } from '../../scripts/lib/vghtpe-formulary-backfill'
+import { backfillFromFormulary, ingredientsOf, type FormularyItem } from '../../scripts/lib/vghtpe-formulary-backfill'
 import { INDEX_SCHEMA_VERSION } from '../../scripts/lib/vghtpe-medication-index'
 import { markVghtpeMedicationIdentities } from '../../src/medication/vghtpe-identity-marking'
 import { hospitalMedicationNameKey, vghtpeMedicationIdentityCodes, vghtpeMedicationIdentityIngredient } from '../../src/medication/hospital-medication-index'
@@ -32,7 +32,22 @@ describe('backfillFromFormulary', () => {
     expect(added).toEqual({ names: [SODIUM_BICARBONATE_TAB], basis: 'dictionary-identity', ingredientText: 'SODIUM BICARBONATE 300 MG',
       nhiCodes: ['A021923100', 'AC21923100'], identity: { ingredients: [{ name: 'SODIUM BICARBONATE', amount: '300MG' }], doseFormFamily: 'TABLET', releaseType: 'immediate' } })
     expect(report).toMatchObject({ considered: 2, alreadyIndexed: 1, added: { names: 1, items: 1 } })
-    expect(built.formularyBackfill).toMatchObject({ exportedOn: '2026-11-28', routes: ['PO'], addedNames: 1, addedItems: 1 })
+    expect(built.formularyBackfill).toMatchObject({ identityTableSha256: 'identity-table', exportedOn: '2026-11-28', routes: ['PO'], addedNames: 1, addedItems: 1 })
+    // Marks carry sourceSha256: the backfilled index is another version than the identity table's.
+    expect(built.sourceSha256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('reads ingredients and amounts at the drug master boundaries, or not at all', () => {
+    expect(ingredientsOf('SENNOSIDE A+B(CALCIUM) 12 MG')).toEqual([{ name: 'SENNOSIDE A+B', amount: '12MG' }])
+    expect(ingredientsOf('NYSTATIN 100000 U/ML (UNIT')).toEqual([{ name: 'NYSTATIN', amount: '100000U/ML' }])
+    expect(ingredientsOf('AMYLASE 66400 USP-U (USP+PROTASE (=PROTEOLYTIC ENZYME) 75000 USP-U (USP UNIT)+LIPASE 20000 USP-U (USP UNIT)'))
+      .toEqual([{ name: 'AMYLASE', amount: '66400USP-U' }, { name: 'PROTASE', amount: '75000USP-U' }, { name: 'LIPASE', amount: '20000USP-U' }])
+    expect(ingredientsOf('CALCIUM PHOSPHATE TRIBASIC =(CALCIUM PHOSPHATE) 103 MG/ML+VITAMIN A 8 UL/ML+VITAMIN A (VITAMIN A + VITAMIN D) 8 UL/ML'))
+      .toEqual([{ name: 'CALCIUM PHOSPHATE TRIBASIC', amount: '103MG/ML' }, { name: 'VITAMIN A', amount: '8UL/ML' }, { name: 'VITAMIN A', amount: '8UL/ML' }])
+    expect(ingredientsOf('CARBIDOPA ANHYDROUS 25 MG+LEVODOPA 100 MG')).toHaveLength(2)
+    // No amount to end on: not guessed.
+    expect(ingredientsOf('HERBAL EXTRACT')).toBeUndefined()
+    expect(ingredientsOf('LEVODOPA 100 MG+BENSERAZIDE')).toBeUndefined()
   })
 
   it('does not guess: no code, a code the drug master lacks, a split pack, a program code or a name two identities claim stay out', () => {
@@ -48,7 +63,7 @@ describe('backfillFromFormulary', () => {
       product('Retired tab', 'AC21923100', undefined, { isActive: false }),
     ])
     expect(built.items).toEqual([existing])
-    expect(report.excluded).toEqual({ notProductName: 1, splitPack: 2, noCode: 1, codeNotInMaster: 1, nameContradicted: 0, nameCollision: 1 })
+    expect(report.excluded).toEqual({ notProductName: 1, splitPack: 2, noCode: 1, codeNotInMaster: 1, ingredientsUnreadable: 0, nameContradicted: 0, nameCollision: 1 })
     expect(JSON.stringify(built)).not.toMatch(/udCode|billingCode|stockBarcode/)
   })
 })
@@ -59,6 +74,14 @@ describe('the committed index after the backfill', () => {
     expect(added).toMatchObject({ exportedOn: '2026-11-28', routes: ['PO'] })
     expect(added.sourceSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(added.addedNames).toBeGreaterThan(0)
+    expect(index.sourceSha256).not.toBe(added.identityTableSha256)
+  })
+
+  it('gives every ingredient a name and an amount', () => {
+    for (const item of index.items as any[]) {
+      if (!item.ingredientText || item.ingredientText.includes('|')) continue
+      for (const part of item.identity.ingredients) expect([item.names[0], !!part.name && !!part.amount]).toEqual([item.names[0], true])
+    }
   })
 
   it('marks the sodium bicarbonate tablet, so its order is sent to the interaction check', async () => {
