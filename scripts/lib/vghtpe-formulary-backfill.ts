@@ -78,7 +78,10 @@ export function ingredientsOf(text: string): VghtpeMedicationIdentity['ingredien
     const amount = plain.match(AMOUNT)!
     return { name: plain.slice(0, amount.index).replace(/[\s=]+$/, '').trim(), amount: amount[0].replace(/\s+/g, '') }
   })
-  return ingredients.every(part => part.name) ? ingredients : undefined
+  // An ingredient listed twice ("…+VITAMIN A 8 UL/ML+VITAMIN A (VITAMIN A + VITAMIN D) 8 UL/ML", where
+  // the hospital files vitamin D3) is a text the master itself garbled: not read.
+  const names = ingredients.map(part => part.name)
+  return names.every(Boolean) && new Set(names).size === names.length ? ingredients : undefined
 }
 
 function identityOf(row: MasterRow, ingredients: VghtpeMedicationIdentity['ingredients']): VghtpeMedicationIdentity {
@@ -140,8 +143,8 @@ export function backfillFromFormulary(input: {
     index: {
       ...input.index,
       // Marks and hospital-name versions carry sourceSha256: an index built from
-      // both sources must not read as the identity table's alone.
-      sourceSha256: createHash('sha256').update(`${input.index.sourceSha256}+${formularySha256}`).digest('hex'),
+      // both sources, or read from them differently, must not read as another.
+      sourceSha256: createHash('sha256').update(`${input.index.sourceSha256}+${formularySha256}+${JSON.stringify(items)}`).digest('hex'),
       items: [...input.index.items, ...items].sort((a, b) => a.names[0]!.localeCompare(b.names[0]!)),
       formularyBackfill: {
         identityTableSha256: input.index.sourceSha256,
