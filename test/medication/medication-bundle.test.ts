@@ -318,6 +318,13 @@ describe('a chronic slip and its later fills', () => {
     }
   })
 
+  it("gives a drug written with a slip the slip's fills, even when the slip's own record ends earlier", () => {
+    const plain = { ...structuredClone(hospital), id: 'drug-a', courseOfTherapyType: undefined, medicationCodeableConcept: { text: '合成甲藥' },
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
+    const ended = { ...structuredClone(hospital), dosageInstruction: [{ timing: { repeat: { boundsPeriod: { end: '2026-09-28' } } } }] }
+    expect(inUse([visit, plain, ended], '2026-09-29')).toEqual(['drug-a'])
+  })
+
   it('keeps a short acute order of the same drug at the same hospital as its own prescription', () => {
     const acuteSame = { ...structuredClone(hospital), id: 'acute-same', authoredOn: '2026-09-10', courseOfTherapyType: { coding: [{ code: 'acute' }] },
       dispenseRequest: { expectedSupplyDuration: { value: 7, code: 'd' }, numberOfRepeatsAllowed: 0 } }
