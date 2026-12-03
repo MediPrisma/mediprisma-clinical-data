@@ -22,7 +22,8 @@
 import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
 import { medicationDrugTerminology } from './medication-knowledge'
 import { organizationInstitutionName } from './source-complement'
-import { chronicSlipFills, isNhiDrugCodeSystem } from './source'
+import { isChronicPrescription } from './identity'
+import { chronicSlipFills, hasExplicitChronicNote, isNhiDrugCodeSystem } from './source'
 import { medicationExpectedEnd, medicationFillEnd, medicationRecordedTreatmentEnd, medicationRefillDispenseDay, medicationSupplyStart, normalizeClinicalStatus } from './supply-window'
 
 type Resource = Record<string, any>
@@ -116,8 +117,10 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const ownCount = typeof fill.order.dispenseRequest?.numberOfRepeatsAllowed === 'number' || isAcute(fill.order)
     if (fill.recordedEnd || ownCount || fill.slipEnd !== fill.fillEnd || fill.refillOf) continue
     const slip = fills.find(other => other !== fill && sameVisit(other, fill)
-      // Only an order whose own record gives its fills; never one that took them from the slip.
-      && !other.refillOf && other.fillDays === fill.fillDays && other.slipEnd > other.fillEnd && !!chronicSlipFills(other.order, other.fillDays))
+      // Only a slip whose own record gives its fills, never one that took them from another; its own
+      // recorded end limits only itself.
+      && !other.refillOf && other.fillDays === fill.fillDays && (isChronicPrescription(other.order) || hasExplicitChronicNote(other.order))
+      && (chronicSlipFills(other.order, other.fillDays) ?? 1) > 1)
     const total = slip && chronicSlipFills(slip.order, slip.fillDays)
     const end = total && medicationSupplyEndDay(fill.start, fill.fillDays * total)
     if (end) { fill.slipEnd = end; fill.order._chronicSlipSupplyEnd = end }
