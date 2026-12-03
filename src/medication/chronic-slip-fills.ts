@@ -10,8 +10,10 @@
 // supply, after what earlier fills left, until the next one starts; the latest
 // covers what remains of the slip, so one record of the drug is in use at a
 // time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
-// drug of B not in A is its own prescription, and so is the same drug written
-// at another hospital.
+// drug of B not in A is its own prescription. The same drug written at another
+// hospital is a fill only when that visit shares an ICD-10 diagnosis code with A
+// (owner 2026-11-29：「如果ICD碼不一樣視為另一張處方」); without a diagnosis on
+// either visit it is its own prescription.
 //
 // "In A" is the same NHI code, or the same ingredient, strength and dose form
 // by the NHI drug master (owner 2026-11-29：「領藥處跟開藥處可能同成分的藥用的是不同
@@ -48,6 +50,8 @@ interface Fill {
   products: string[]
   institution: string
   visit?: string
+  /** ICD-10 codes of the visit that wrote it, dots removed. */
+  diagnoses: string[]
   refillOf?: string
   /** The source wrote when this record's treatment ends; nothing lengthens it. */
   recordedEnd: boolean
@@ -76,13 +80,45 @@ function products(order: Resource, medications: Map<string, Resource>, knowledge
 }
 
 // The prescriber, failing one the institution of the visit it was written at.
-const institutionOf = (order: Resource, encounters: Map<string, Resource>) => organizationInstitutionName(String(order.requester?.display
-  || encounters.get(order.encounter?.reference)?.serviceProvider?.display || '').normalize('NFKC'))
+const institutionOf = (order: Resource, byReference: Map<string, Resource>) => organizationInstitutionName(String(order.requester?.display
+  || byReference.get(order.encounter?.reference)?.serviceProvider?.display || '').normalize('NFKC'))
 // A pharmacy dispenses a slip; it never writes one. No recorded requester says nothing.
-const mayFill = (head: Fill, fill: Fill) => !fill.institution || /藥局|藥房/.test(fill.institution)
+const mayFill = (head: Fill, fill: Fill, diagnoses: Set<string>) => !fill.institution || /藥局|藥房/.test(fill.institution)
   || !head.institution || fill.institution === head.institution
+  || fill.diagnoses.some(code => diagnoses.has(code))
+
+const ICD10_SYSTEMS = new Set(['http://hl7.org/fhir/sid/icd-10-cm', 'http://hl7.org/fhir/sid/icd-10',
+  'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2023-tw', 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/icd-10-cm-2014-tw'])
+
+/** The visit's ICD-10 codes: the order's reasonCode, its Encounter's reasonCode and diagnosis Conditions,
+ * and those of the MediCloud copy a hospital order was paired with. */
+function diagnosesOf(order: Resource, byReference: Map<string, Resource>): string[] {
+  const concepts = [order, ...(order._sourcePrescriptionRecords ?? [])].flatMap((record: Resource) => {
+    const visit = byReference.get(record.encounter?.reference)
+    return [...(record.reasonCode ?? []), ...(visit?.reasonCode ?? []),
+      ...(visit?.diagnosis ?? []).map((item: any) => byReference.get(item?.condition?.reference)?.code)]
+  })
+  return [...new Set(concepts.flatMap((concept: any) => concept?.coding ?? [])
+    .filter((coding: any) => ICD10_SYSTEMS.has(coding?.system) && typeof coding.code === 'string')
+    .map((coding: any) => normalized(coding.code).replace(/\./g, ''))
+    .filter((code: string) => /^[A-Z][0-9][A-Z0-9][A-Z0-9]{0,4}$/.test(code)))]
+}
 
 const isAcute = (order: Resource) => (order.courseOfTherapyType?.coding ?? []).some((coding: any) => coding?.code && coding.code !== 'continuous')
+
+// The chain's latest slip, with its copies.
+function latestSlips(steps: Fill[][]): Fill[] {
+  const slips = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd)
+  const latest = slips.reduce((day, member) => later(day, member.start), '')
+  return slips.filter(member => member.start === latest)
+}
+
+// The latest slip of a chain whose period a record starts in, with its copies.
+function inEffect(steps: Fill[][], fill: Fill): Fill[] {
+  const covering = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start && fill.start <= member.slipEnd)
+  const latest = covering.reduce((day, member) => later(day, member.start), '')
+  return covering.filter(member => member.start === latest)
+}
 
 // Written at the same visit: the same recorded encounter, or failing one, the same institution that day.
 const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient && left.written === right.written
@@ -90,12 +126,12 @@ const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient &&
 
 /** Sets `_chronicSlipSupplyEnd` on a slip's drugs (A) and the later fills (B) linked to them. */
 export function linkChronicSlipFills(resources: Resource[]): Resource[] {
-  const encounters = new Map(resources.filter(resource => resource.resourceType === 'Encounter')
-    .map(resource => [`Encounter/${resource.id}`, resource]))
   const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
     .map(resource => [`Medication/${resource.id}`, resource]))
   const knowledge = new Map(resources.filter(resource => resource.resourceType === 'MedicationKnowledge')
     .map(resource => [resource.id, resource]))
+  const byReference = new Map(resources.filter(resource => resource.resourceType === 'Encounter' || resource.resourceType === 'Condition')
+    .map(resource => [`${resource.resourceType}/${resource.id}`, resource]))
   const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
   orders.forEach(order => { delete order._chronicSlipSupplyEnd })
   const fills: Fill[] = []
@@ -106,7 +142,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const product = products(order, medications, knowledge)
     if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
     fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
-      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order, encounters), visit: order.encounter?.reference,
+      fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order, byReference), visit: order.encounter?.reference, diagnoses: diagnosesOf(order, byReference),
       refillOf: medicationRefillDispenseDay(order) ? medicationClinicalDay(order.authoredOn) : undefined,
       recordedEnd: !!medicationRecordedTreatmentEnd(order) })
   }
@@ -146,13 +182,18 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     }
     const candidates = chains.filter(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
-      && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf) && mayFill(head, fill)
+      // Its institution and diagnoses are checked against that slip, not the chain's first.
+      // A slip already renewed keeps its later fills apart, so they never cut the renewal short.
+      && (fill.refillOf ? latestSlips(steps).some(member => member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
-        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && mayFill(head, fill)))
-    // A later fill that names the visit of its slip belongs to that slip.
+        // Its institution and diagnoses are checked against the latest slip in effect when it starts, and that slip's copies.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && inEffect(steps, fill).some(member => mayFill(member, fill, new Set(member.diagnoses)))))
+    // A later fill that names the visit of its slip belongs to that slip; failing one, a fill from the
+    // institution that wrote a slip belongs to it before another sharing a diagnosis.
     const chain = candidates.find(({ steps }) => !!fill.refillOf && !!fill.visit
-      && steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && member.visit === fill.visit)) ?? candidates[0]
+      && steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && member.visit === fill.visit))
+      ?? candidates.find(({ head }) => !!fill.institution && head.institution === fill.institution) ?? candidates[0]
     if (!chain) {
       chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
       continue
