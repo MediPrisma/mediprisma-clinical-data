@@ -11,8 +11,16 @@
 // covers what remains of the slip, so one record of the drug is in use at a
 // time. A drug of A missing from B (a self-paid one) keeps the whole slip; a
 // drug of B not in A is its own prescription, and so is the same drug written
-// at another hospital. "In A" is the same NHI code.
+// at another hospital.
+//
+// "In A" is the same NHI code, or the same ingredient, strength and dose form
+// by the NHI drug master (owner 2026-11-29：「領藥處跟開藥處可能同成分的藥用的是不同
+// 的廠牌，這樣也能被辨識嗎？」): unless the slip says 不得替代, a pharmacist may
+// dispense another maker's product of the same ingredient, strength and dose
+// form (三同), and each maker has its own NHI code. Without both terminology
+// fields a record matches by its code alone.
 import { medicationClinicalDay, medicationSupplyEndDay, utcDay } from './calendar'
+import { medicationDrugTerminology } from './medication-knowledge'
 import { organizationInstitutionName } from './source-complement'
 import { isChronicPrescription } from './identity'
 import { chronicSlipFills, hasExplicitChronicNote, isNhiDrugCodeSystem } from './source'
@@ -36,7 +44,7 @@ interface Fill {
   fillEnd: string
   fillDays: number
   slipEnd: string
-  /** NHI codes. */
+  /** NHI codes, and the 三同 key when the drug master gives one. */
   products: string[]
   institution: string
   visit?: string
@@ -47,10 +55,24 @@ interface Fill {
 
 const normalized = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase() : ''
 
-function products(order: Resource, medications: Map<string, Resource>): string[] {
+const MODIFIED_RELEASE = /持續|長效|緩釋|徐放|控釋|延長釋放|延遲釋放|腸溶|\b(?:LA|SR|XR|ER|CR|XL|CD|MR|LP|PR|DR|EC|ZOK|RETARD|DEPOT|PROLONGED|EXTENDED|SUSTAINED|CONTROLLED|MODIFIED|DELAYED)\b/
+
+function products(order: Resource, medications: Map<string, Resource>, knowledge: Map<string, Resource>): string[] {
   const concept = order.medicationCodeableConcept ?? medications.get(order.medicationReference?.reference)?.code
-  return (concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding?.system) && coding.code)
+  const codes = (concept?.coding ?? []).filter((coding: any) => isNhiDrugCodeSystem(coding?.system) && coding.code)
     .map((coding: any) => `code|${normalized(coding.code)}`)
+  const terminology = order.drugTerminology ?? medicationDrugTerminology(order, knowledge)
+  // A compound's ingredients in any order; the drug master lists them as each maker filed them.
+  const ingredient = normalized(terminology?.ingredientText).split('+').map(part => part.trim()).filter(Boolean).sort().join('+')
+  const doseForm = normalized(terminology?.doseForm)
+  // The dose form field leaves out the release (持續性點眼液 and 點眼液 are both 點眼液劑); the product name says it.
+  const names = [terminology?.officialNameZh, terminology?.officialNameEn, concept?.text, ...(concept?.coding ?? []).map((coding: any) => coding?.display)]
+    .map(normalized).filter(Boolean)
+  // Insulins of one ingredient and strength still differ by premix ratio (Mix 25, Mix 50), which the
+  // drug master does not record: they match by their own code only.
+  if (!ingredient || !doseForm || !names.length || ingredient.includes('INSULIN')) return codes
+  const release = names.some(name => MODIFIED_RELEASE.test(name)) ? 'modified' : 'plain'
+  return [...codes, `same|${ingredient}|${doseForm}|${release}`]
 }
 
 // The prescriber, failing one the institution of the visit it was written at.
@@ -72,6 +94,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     .map(resource => [`Encounter/${resource.id}`, resource]))
   const medications = new Map(resources.filter(resource => resource.resourceType === 'Medication')
     .map(resource => [`Medication/${resource.id}`, resource]))
+  const knowledge = new Map(resources.filter(resource => resource.resourceType === 'MedicationKnowledge')
+    .map(resource => [resource.id, resource]))
   const orders = resources.filter(resource => resource.resourceType === 'MedicationRequest' && resource.subject?.reference)
   orders.forEach(order => { delete order._chronicSlipSupplyEnd })
   const fills: Fill[] = []
@@ -79,7 +103,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const start = medicationClinicalDay(medicationSupplyStart(order))
     const fillEnd = medicationFillEnd(order)
     const slipEnd = medicationExpectedEnd(order)
-    const product = products(order, medications)
+    const product = products(order, medications, knowledge)
     if (NOT_DISPENSED.has(normalizeClinicalStatus(order.status)) || !start || !fillEnd || !slipEnd) continue
     fills.push({ order, patient: order.subject.reference, written: medicationClinicalDay(order.authoredOn), start, fillEnd, slipEnd, products: product,
       fillDays: Math.round((dayMs(fillEnd) - dayMs(start)) / DAY_MS) + 1, institution: institutionOf(order, encounters), visit: order.encounter?.reference,

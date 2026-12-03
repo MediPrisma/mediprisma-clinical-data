@@ -162,6 +162,51 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse([visit, short, renewed], '2026-09-06').sort()).toEqual(['renewed', 'short'])
   })
 
+  // owner 2026-11-29：「領藥處跟開藥處可能同成分的藥用的是不同的廠牌，這樣也能被辨識嗎？」 Unless the slip says 不得替代, a
+  // pharmacist may dispense another maker's product of the same ingredient, strength and dose form (三同). NHI drug master
+  // codes (public): A034286100 and A042704100 are both AMLODIPINE (BESYLATE) 5 MG 錠劑; A044687100 is the 10 MG 錠劑.
+  it('reads another maker of the same ingredient, strength and dose form as a fill, a different strength not', async () => {
+    const pharmacy = (id: string, code: string) => ({ ...structuredClone(slip), id, meta: cloud, authoredOn: '2026-09-29',
+      requester: { display: '合成社區藥局' }, courseOfTherapyType: undefined, medicationCodeableConcept: nhi(code),
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })
+    const prescribed = { ...structuredClone(hospital), medicationCodeableConcept: nhi('A034286100') }
+    const read = async (dispensed: any, day: string) => {
+      const { bundle: enriched } = await enrichBundleWithNhiDrugTerminology({ resourceType: 'Bundle', type: 'collection',
+        entry: [visit, prescribed, dispensed].map((resource) => ({ resource })) }, { recordedAt: '2026-11-29T00:00:00Z' })
+      return medicationCheckRowsFromBundle(enriched, { nowMs: Date.parse(`${day}T12:00:00+08:00`) })
+    }
+    const switched = await read(pharmacy('other-maker', 'A042704100'), '2026-10-10')
+    expect(switched.filter((row) => !row.isInactive).map((row) => row.id)).toEqual(['other-maker'])
+    expect(switched.find((row) => row.id === 'hospital')).toMatchObject({ isInactive: true, endDateIso: '2026-09-28' })
+    expect((await read(pharmacy('other-maker', 'A042704100'), '2026-11-23')).filter((row) => !row.isInactive).map((row) => row.id))
+      .toEqual(['other-maker'])
+    const stronger = await read(pharmacy('ten-mg', 'A044687100'), '2026-10-10')
+    expect(stronger.filter((row) => !row.isInactive).map((row) => row.id).sort()).toEqual(['hospital', 'ten-mg'])
+
+  })
+
+  // Public NHI codes: A002589100 and A011041100 are the same chlordiazepoxide 5 MG + clidinium 2.5 MG 糖衣錠, the drug master
+  // listing the two ingredients in opposite order; B024978414 is a 持續性 (LA) 點眼液 and A045062421 a plain one, both
+  // CARTEOLOL HCL 10 MG/ML 點眼液劑.
+  it('matches a compound whatever order its ingredients are listed in, never a modified-release product with a plain one', async () => {
+    const pharmacy = (id: string, code: string) => ({ ...structuredClone(slip), id, meta: cloud, authoredOn: '2026-09-29',
+      requester: { display: '合成社區藥局' }, courseOfTherapyType: undefined, medicationCodeableConcept: nhi(code),
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } })
+    const read = async (prescribed: string, dispensed: string) => {
+      const { bundle: enriched } = await enrichBundleWithNhiDrugTerminology({ resourceType: 'Bundle', type: 'collection',
+        entry: [visit, { ...structuredClone(hospital), medicationCodeableConcept: nhi(prescribed) }, pharmacy('dispensed', dispensed)]
+          .map((resource) => ({ resource })) }, { recordedAt: '2026-11-29T00:00:00Z' })
+      return medicationCheckRowsFromBundle(enriched, { nowMs: Date.parse('2026-10-10T12:00:00+08:00') })
+        .filter((row) => !row.isInactive).map((row) => row.id).sort()
+    }
+    expect(await read('A002589100', 'A011041100')).toEqual(['dispensed'])
+    expect(await read('B024978414', 'A045062421')).toEqual(['dispensed', 'hospital'])
+    // B019425100 心多克持續錠 (CEDOCARD-RETARD) and B019740100 心多克錠, both ISOSORBIDE DINITRATE 20 MG 錠劑.
+    expect(await read('B019425100', 'B019740100')).toEqual(['dispensed', 'hospital'])
+    // KC00898266 Humalog Mix 25 and KC00899266 Mix 50, both recorded as INSULIN LISPRO 100 IU/ML.
+    expect(await read('KC00898266', 'KC00899266')).toEqual(['dispensed', 'hospital'])
+  })
+
   it('gives a self-paid drug recorded by name alone the slip it was written with, never a drug of another hospital that day', () => {
     const selfPaid = { ...structuredClone(hospital), id: 'self-paid', courseOfTherapyType: undefined, note: [{ text: '自購：Y' }],
       medicationCodeableConcept: { text: '合成自費藥' }, dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' } } }
