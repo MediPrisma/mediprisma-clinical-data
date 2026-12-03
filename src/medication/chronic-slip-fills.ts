@@ -106,6 +106,13 @@ function diagnosesOf(order: Resource, byReference: Map<string, Resource>): strin
 
 const isAcute = (order: Resource) => (order.courseOfTherapyType?.coding ?? []).some((coding: any) => coding?.code && coding.code !== 'continuous')
 
+// The chain's latest slip, with its copies.
+function latestSlips(steps: Fill[][]): Fill[] {
+  const slips = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd)
+  const latest = slips.reduce((day, member) => later(day, member.start), '')
+  return slips.filter(member => member.start === latest)
+}
+
 // The latest slip of a chain whose period a record starts in, with its copies.
 function inEffect(steps: Fill[][], fill: Fill): Fill[] {
   const covering = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start && fill.start <= member.slipEnd)
@@ -176,7 +183,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     const candidates = chains.filter(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
       // Its institution and diagnoses are checked against that slip, not the chain's first.
-      && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
+      // A slip already renewed keeps its later fills apart, so they never cut the renewal short.
+      && (fill.refillOf ? latestSlips(steps).some(member => member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
         // Its institution and diagnoses are checked against the latest slip in effect when it starts, and that slip's copies.

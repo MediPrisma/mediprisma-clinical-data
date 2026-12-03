@@ -354,6 +354,10 @@ describe('a chronic slip and its later fills', () => {
     const early = (code: string) => ({ ...elsewhere(code), authoredOn: '2026-11-22' })
     expect(inUse([visit, first, renewal, early('I10')], '2026-11-25').sort()).toEqual(['elsewhere', 'renewal'])
     expect(inUse([visit, first, renewal, early('E11.9')], '2026-11-25')).toEqual(['elsewhere'])
+    // A fill of the first slip picked up after the renewal never cuts the renewal short.
+    const oldFill = { ...structuredClone(first), id: 'old-fill', requester: { display: '合成區域醫院' }, extension: [{ url: REFILL_DAY, valueString: '2026-11-22' }] }
+    expect(inUse([visit, first, renewal, oldFill], '2026-11-25').sort()).toEqual(['old-fill', 'renewal'])
+    expect(inUse([visit, first, renewal, oldFill], '2027-01-10')).toEqual(['renewal'])
   })
 
   it("checks another hospital's later fill against the diagnoses of the slip it names, a renewal included", () => {
