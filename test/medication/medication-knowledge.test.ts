@@ -1,7 +1,7 @@
 // The terminology parse() reads from the linked MedicationKnowledge (醫析 nhi-dictionary-errata.test.ts
 // 「a cloud medication read from a bundle」, read here without LocalBundleService).
 import { describe, expect, it } from 'vitest'
-import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment'
+import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment-snapshot'
 import { medicationDrugTerminology, terminologyFromMedicationKnowledge } from '../../src/medication/medication-knowledge'
 
 const NHI = 'https://twcore.mohw.gov.tw/ig/twcore/CodeSystem/medication-nhi-tw'

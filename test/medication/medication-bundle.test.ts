@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment'
+import { enrichBundleWithNhiDrugTerminology } from '../../src/medication/nhi-terminology-enrichment-snapshot'
 import { medicationCheckRowsFromBundle, medicationRecordsFromBundle } from '../../src/medication/medication-bundle'
 
 // 醫析's e2e fixture for the 安全 tab (e2e/fixtures/interaction-bundle.json, synthetic): three hospital

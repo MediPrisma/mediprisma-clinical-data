@@ -10,11 +10,20 @@
  */
 
 // Moved from mediprisma-app (src/infrastructure/fhir/services/nhi-drug-terminology-enrichment.service.ts).
-// The terminology is imported statically, not with import(): load '@mediprisma/clinical-data/enrichment'
-// lazily in a browser instead (醫析 runs it in a worker).
-import * as terminology from '../vendor/nhi-drug-terminology'
+// This module never imports the 12 MB snapshot data: the rows come from the caller's
+// NhiDrugTerminologySource. './nhi-terminology-enrichment-snapshot' supplies the bundled snapshot,
+// './nhi-terminology-enrichment-rows' the rows a caller looked up itself.
+import { resolveAtcLevel2 } from '../vendor/nhi-drug-terminology/atc-level2'
+import { resolveAtcLevel3, resolveAtcLevel4 } from '../vendor/nhi-drug-terminology/atc-hierarchy'
+import {
+  buildDrugTerminologyProvenance,
+  buildMedicationKnowledge,
+  linkMedicationRequestToKnowledge,
+} from '../vendor/nhi-drug-terminology/fhir'
+import { NHI_DRUG_TERMINOLOGY_MANIFEST } from '../vendor/nhi-drug-terminology/manifest'
 import type {
   NhiDrugTerminologyResolutionStatus,
+  NhiDrugTerminologyResolver,
 } from '../vendor/nhi-drug-terminology/types'
 
 import { isNhiDrugCodeSystem, isVghtpeSource } from './source'
@@ -273,6 +282,17 @@ function withAppEnrichmentPolicyTag(resource: FhirResource): FhirResource {
   }
 }
 
+/** Where the enrichment reads snapshot rows from. */
+export interface NhiDrugTerminologySource {
+  /**
+   * A resolver that holds every snapshot row of the given NHI drug codes (upper case); it is
+   * asked about no other code. Called once per Bundle, only when a lookup is needed.
+   */
+  resolverFor(
+    nhiDrugCodes: readonly string[],
+  ): Pick<NhiDrugTerminologyResolver, 'resolveMany'> | Promise<Pick<NhiDrugTerminologyResolver, 'resolveMany'>>
+}
+
 /**
  * Enrich a local FHIR Bundle without changing any source clinical fields.
  *
@@ -284,7 +304,8 @@ function withAppEnrichmentPolicyTag(resource: FhirResource): FhirResource {
  * the bundled snapshot so an exact code still receives the newest terminology
  * known to the App.
  */
-export async function enrichBundleWithNhiDrugTerminology(
+export async function enrichBundleWithNhiDrugTerminologySource(
+  source: NhiDrugTerminologySource,
   bundle: Record<string, unknown>,
   options: { recordedAt?: string } = {},
 ): Promise<NhiDrugTerminologyEnrichmentResult> {
@@ -379,8 +400,12 @@ export async function enrichBundleWithNhiDrugTerminology(
       ).entries(),
     ]
     const latestCoveredDate =
-      terminology.NHI_DRUG_TERMINOLOGY_MANIFEST.latestCoveredDate
-    const { resolutions } = terminology.resolveManyNhiDrugTerminologies(
+      NHI_DRUG_TERMINOLOGY_MANIFEST.latestCoveredDate
+    const resolver = await source.resolverFor([...new Set([
+      ...candidates.map((candidate) => candidate.nhiDrugCode),
+      ...hospitalAtcCandidates.flatMap((candidate) => candidate.codes.map((code) => code.trim().toUpperCase())),
+    ])])
+    const { resolutions } = resolver.resolveMany(
       uniqueInputs.map(([, input]) => ({
         ...input,
         prescriptionDate: input.prescriptionDate > latestCoveredDate
@@ -422,7 +447,7 @@ export async function enrichBundleWithNhiDrugTerminology(
       if (resolution.status !== 'resolved' || !resolution.record) continue
 
       const knowledge = withAppEnrichmentPolicyTag(
-        terminology.buildMedicationKnowledge(
+        buildMedicationKnowledge(
           resolution.record,
         ) as FhirResource,
       )
@@ -507,7 +532,7 @@ export async function enrichBundleWithNhiDrugTerminology(
         knowledgeById.set(knowledge.id, knowledge)
       }
       linkedKnowledge.set(knowledge.id, effectiveKnowledge)
-      const linked = terminology.linkMedicationRequestToKnowledge(
+      const linked = linkMedicationRequestToKnowledge(
         candidate.resource,
         effectiveKnowledge,
       ) as FhirResource
@@ -522,9 +547,9 @@ export async function enrichBundleWithNhiDrugTerminology(
 
     for (const candidate of sourceAtcCandidates) {
       if (officiallyLinkedEntryIndexes.has(candidate.entryIndex)) continue
-      const level2 = terminology.resolveAtcLevel2(candidate.atcCode)
-      const level3 = terminology.resolveAtcLevel3(candidate.atcCode)
-      const level4 = terminology.resolveAtcLevel4(candidate.atcCode)
+      const level2 = resolveAtcLevel2(candidate.atcCode)
+      const level3 = resolveAtcLevel3(candidate.atcCode)
+      const level4 = resolveAtcLevel4(candidate.atcCode)
       if (!level2 || !level4) continue
 
       const currentEntry = nextEntries[candidate.entryIndex]
@@ -563,7 +588,7 @@ export async function enrichBundleWithNhiDrugTerminology(
       const { hospitalAtcClassification: _previous, ...resource } = current.resource as FhirResource
       const date = candidate.date && candidate.date > latestCoveredDate ? latestCoveredDate : candidate.date
       const records = date
-        ? terminology.resolveManyNhiDrugTerminologies(
+        ? resolver.resolveMany(
           candidate.codes.map((nhiDrugCode) => ({ nhiDrugCode, prescriptionDate: date })),
         ).resolutions.flatMap((resolution) =>
           resolution.status === 'resolved' && resolution.record ? [resolution.record] : [])
@@ -589,7 +614,7 @@ export async function enrichBundleWithNhiDrugTerminology(
     const recordedAt = options.recordedAt
       ?? (typeof bundle.timestamp === 'string' ? bundle.timestamp : undefined)
       ?? new Date().toISOString()
-    const provenance = terminology.buildDrugTerminologyProvenance(
+    const provenance = buildDrugTerminologyProvenance(
       [...linkedKnowledge.values()],
       recordedAt,
     ) as FhirResource | null
@@ -648,7 +673,7 @@ export async function enrichBundleWithNhiDrugTerminology(
         status: linkedRequestCount > 0 || sourceAtcFallbackCount > 0
           ? 'enriched'
           : 'not-applicable',
-        snapshotId: terminology.NHI_DRUG_TERMINOLOGY_MANIFEST.snapshotId,
+        snapshotId: NHI_DRUG_TERMINOLOGY_MANIFEST.snapshotId,
         medicationRequestCount: medicationRequests.length,
         eligibleRequestCount: candidates.length,
         linkedRequestCount,

@@ -3,4 +3,4 @@
 // VGH medication index and, from the NHI enrichment on, the 12 MB terminology snapshot, so a
 // browser loads it only when a Bundle is imported.
 export * from './medication/vghtpe-identity-marking'
-export * from './medication/nhi-terminology-enrichment'
+export * from './medication/nhi-terminology-enrichment-snapshot'

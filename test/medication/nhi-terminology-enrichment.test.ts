@@ -5,7 +5,7 @@ import {
   enrichBundleWithNhiDrugTerminology,
   NHI_DRUG_ENRICHMENT_POLICY_TAG_SYSTEM,
   NHI_DRUG_ENRICHMENT_POLICY_VERSION,
-} from '../../src/medication/nhi-terminology-enrichment'
+} from '../../src/medication/nhi-terminology-enrichment-snapshot'
 
 const NHI_DRUG_CODE_SYSTEM =
   'https://twcore.mohw.gov.tw/CodeSystem/nhi-drug-code'

@@ -17,6 +17,12 @@
 
 0.2.0：醫析匯入時的用藥加註、院內與雲端配對與送檢用藥列也搬入（owner 2026-11-29：「A' 只搬用藥」，mediprisma-ai-assistant#435），門診助理對同一份 bundle 送出與醫析安全分頁相同的交互作用請求。臨床來源圖、病人範圍與門診合併仍在醫析。
 
+0.3.0：新增子路徑 `/enrichment-rows`（MediPrisma/mediprisma-clinical-data#30）。健保藥典加註與 `/enrichment` 相同，但不含 12.8 MB 的藥典資料：呼叫端自己提供這份 bundle 用到的健保代碼的藥典列（`enrichBundleWithNhiDrugTerminologyFromRows(bundle, loadRows)`）。醫析把藥典列存進 IndexedDB，匯入時只取用到的幾十列。列必須來自 `NHI_DRUG_TERMINOLOGY_MANIFEST.snapshotId` 那一版藥典、每個代碼的列要給齊，並帶原本的列序號。`/enrichment` 的行為不變。
+
+0.4.0：院內用藥索引補上院內藥品檔的口服品名（MediPrisma/mediprisma-clinical-data#33）：998 → 1,100 個項目（+126 個品名），每個新品名只收院內登記、且成分／包裝／劑型與主健保碼相同的健保碼。原本不在索引、交互作用一律「未檢核」的院內口服醫令（例：Sod bicarbonate 錠）有了身分。索引版本（`sourceSha256`）改變；醫析已存的病歷要重新匯入才會用到新身分。
+
+0.4.1：健保藥典成分原文重複列出成分的品項不回填（All-right calcium：藥典兩次寫 VITAMIN A，院內記載 Vitamin D3），照舊未檢核；回填 124 個品名，共 1,099 個項目。
+
 | 模組 | 內容 | 原本在醫析 |
 | --- | --- | --- |
 | `medication/partition` | 處方與健保餘藥（IMUE0120）分開 | `features/clinical-summary/medications/utils/remaining-supply.ts` |
@@ -40,7 +46,7 @@
 醫析是公開 repo，公開建置不帶權杖，所以本套件不發到 GitHub Packages，而是附在 GitHub Release 上：
 
 ```
-npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.2.0/mediprisma-clinical-data-0.2.0.tgz
+npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.4.1/mediprisma-clinical-data-0.4.1.tgz
 ```
 
 lockfile 會記下 tarball 的 integrity。`package.json` 的版本改成尚未發過的版本並合進 `main`，`release.yml` 就會建 tag 與 Release。
