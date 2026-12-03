@@ -106,6 +106,13 @@ function diagnosesOf(order: Resource, byReference: Map<string, Resource>): strin
 
 const isAcute = (order: Resource) => (order.courseOfTherapyType?.coding ?? []).some((coding: any) => coding?.code && coding.code !== 'continuous')
 
+// The latest slip of a chain whose period a record starts in, with its copies.
+function inEffect(steps: Fill[][], fill: Fill): Fill[] {
+  const covering = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start && fill.start <= member.slipEnd)
+  const latest = covering.reduce((day, member) => later(day, member.start), '')
+  return covering.filter(member => member.start === latest)
+}
+
 // Written at the same visit: the same recorded encounter, or failing one, the same institution that day.
 const sameVisit = (left: Fill, right: Fill) => left.patient === right.patient && left.written === right.written
   && (left.visit && right.visit ? left.visit === right.visit : !!left.institution && left.institution === right.institution)
@@ -172,10 +179,8 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
       && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
-        // Its institution and diagnoses are checked against the slip whose period it starts in.
-        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order)
-          && steps.flat().some(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start
-            && fill.start <= member.slipEnd && mayFill(member, fill, new Set(member.diagnoses)))))
+        // Its institution and diagnoses are checked against the latest slip in effect when it starts, and that slip's copies.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && inEffect(steps, fill).some(member => mayFill(member, fill, new Set(member.diagnoses)))))
     // A later fill that names the visit of its slip belongs to that slip; failing one, a fill from the
     // institution that wrote a slip belongs to it before another sharing a diagnosis.
     const chain = candidates.find(({ steps }) => !!fill.refillOf && !!fill.visit

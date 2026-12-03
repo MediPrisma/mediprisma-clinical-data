@@ -350,6 +350,10 @@ describe('a chronic slip and its later fills', () => {
       dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 0 } })
     expect(inUse([visit, first, renewal, elsewhere('E11.9')], '2026-12-20')).toEqual(['elsewhere'])
     expect(inUse([visit, first, renewal, elsewhere('I10')], '2026-12-20').sort()).toEqual(['elsewhere', 'renewal'])
+    // Renewed early: the first slip's period still runs on 11-22, but the renewal is the slip in effect.
+    const early = (code: string) => ({ ...elsewhere(code), authoredOn: '2026-11-22' })
+    expect(inUse([visit, first, renewal, early('I10')], '2026-11-25').sort()).toEqual(['elsewhere', 'renewal'])
+    expect(inUse([visit, first, renewal, early('E11.9')], '2026-11-25')).toEqual(['elsewhere'])
   })
 
   it("checks another hospital's later fill against the diagnoses of the slip it names, a renewal included", () => {
