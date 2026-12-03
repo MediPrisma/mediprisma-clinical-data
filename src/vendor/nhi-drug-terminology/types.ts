@@ -119,6 +119,12 @@ export type NhiDrugSnapshotRow = readonly [
 	compoundType: string,
 ];
 
+/** A snapshot row with its index in the full snapshot. */
+export type NhiDrugSnapshotIndexedRow = {
+	row: NhiDrugSnapshotRow;
+	rowIndex: number;
+};
+
 export type NhiDrugTerminologySnapshot = {
 	manifest: NhiDrugSnapshotManifest;
 	rows: readonly NhiDrugSnapshotRow[];

@@ -4,10 +4,11 @@ import {
 	resolveAtcLevel3,
 	resolveAtcLevel4,
 } from "./atc-hierarchy";
-import { NHI_DRUG_TERMINOLOGY_SNAPSHOT } from "./snapshot";
 import type {
 	AtcHierarchySnapshot,
 	AtcLevel2HierarchySnapshot,
+	NhiDrugSnapshotIndexedRow,
+	NhiDrugSnapshotManifest,
 	NhiDrugSnapshotRow,
 	NhiDrugTerminologyCoverageReport,
 	NhiDrugTerminologyRecord,
@@ -104,14 +105,43 @@ export function createNhiDrugTerminologyResolver(
 	atcLevel2Hierarchy: AtcLevel2HierarchySnapshot = ATC_LEVEL_2_HIERARCHY,
 	atcHierarchy: AtcHierarchySnapshot = ATC_HIERARCHY,
 ): NhiDrugTerminologyResolver {
-	const rowsByCode = new Map<
-		string,
-		Array<{ row: NhiDrugSnapshotRow; rowIndex: number }>
-	>();
-	for (const [rowIndex, row] of snapshot.rows.entries()) {
-		const rows = rowsByCode.get(row[0]) ?? [];
-		rows.push({ row, rowIndex });
-		rowsByCode.set(row[0], rows);
+	return {
+		snapshot,
+		atcLevel2Hierarchy,
+		atcHierarchy,
+		...createNhiDrugTerminologyLookup(
+			snapshot.manifest,
+			Array.from(snapshot.rows.entries(), ([rowIndex, row]) => ({
+				row,
+				rowIndex,
+			})),
+			atcLevel2Hierarchy,
+			atcHierarchy,
+		),
+	};
+}
+
+/**
+ * The resolver over a subset of the snapshot: `indexedRows` must hold every
+ * snapshot row of each code that will be asked for, each with its index in the
+ * full snapshot (the index is part of `recordId`). A code with no row here
+ * resolves as "not-found", exactly as it would against the full snapshot only
+ * when that condition holds.
+ */
+export function createNhiDrugTerminologyLookup(
+	manifest: NhiDrugSnapshotManifest,
+	indexedRows: Iterable<NhiDrugSnapshotIndexedRow>,
+	atcLevel2Hierarchy: AtcLevel2HierarchySnapshot = ATC_LEVEL_2_HIERARCHY,
+	atcHierarchy: AtcHierarchySnapshot = ATC_HIERARCHY,
+): Pick<NhiDrugTerminologyResolver, "resolve" | "resolveMany"> {
+	const snapshot = { manifest };
+	const rowsByCode = new Map<string, NhiDrugSnapshotIndexedRow[]>();
+	for (const indexed of [...indexedRows].sort(
+		(a, b) => a.rowIndex - b.rowIndex,
+	)) {
+		const rows = rowsByCode.get(indexed.row[0]) ?? [];
+		rows.push(indexed);
+		rowsByCode.set(indexed.row[0], rows);
 	}
 
 	const resolve = (
@@ -159,9 +189,6 @@ export function createNhiDrugTerminologyResolver(
 	};
 
 	return {
-		snapshot,
-		atcLevel2Hierarchy,
-		atcHierarchy,
 		resolve,
 		resolveMany(inputs) {
 			const resolutions = inputs.map(({ nhiDrugCode, prescriptionDate }) =>
@@ -185,26 +212,4 @@ export function createNhiDrugTerminologyResolver(
 			return { resolutions, report };
 		},
 	};
-}
-
-export const DEFAULT_NHI_DRUG_TERMINOLOGY_RESOLVER =
-	createNhiDrugTerminologyResolver(NHI_DRUG_TERMINOLOGY_SNAPSHOT);
-
-export function resolveNhiDrugTerminology(
-	nhiDrugCode: string,
-	prescriptionDate: string,
-): NhiDrugTerminologyResolution {
-	return DEFAULT_NHI_DRUG_TERMINOLOGY_RESOLVER.resolve(
-		nhiDrugCode,
-		prescriptionDate,
-	);
-}
-
-export function resolveManyNhiDrugTerminologies(
-	inputs: readonly {
-		nhiDrugCode: string;
-		prescriptionDate: string;
-	}[],
-): ReturnType<NhiDrugTerminologyResolver["resolveMany"]> {
-	return DEFAULT_NHI_DRUG_TERMINOLOGY_RESOLVER.resolveMany(inputs);
 }
