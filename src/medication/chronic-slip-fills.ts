@@ -149,7 +149,7 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
   }
   // Each step of a chain is one dispensing: its record, and copies of it (a hospital
   // order and its MediCloud copy that were not paired) starting the same day.
-  type Chain = { head: Fill; steps: Fill[][]; supplied: string; slipEnd: string; diagnoses: Set<string> }
+  type Chain = { head: Fill; steps: Fill[][]; supplied: string; slipEnd: string }
   const chains: Chain[] = []
   const sameDrug = (left: Fill, right: Fill) => left.patient === right.patient && left.products.some(key => right.products.includes(key))
   fills.sort((left, right) => left.start.localeCompare(right.start))
@@ -164,23 +164,25 @@ export function linkChronicSlipFills(resources: Resource[]): Resource[] {
     if (copyOf) {
       copyOf.steps[copyOf.steps.length - 1].push(fill)
       copyOf.slipEnd = later(copyOf.slipEnd, fill.slipEnd)
-      if (copyOf.steps.length === 1) fill.diagnoses.forEach(code => copyOf.diagnoses.add(code))
       continue
     }
-    const candidates = chains.filter(({ head, steps, slipEnd, diagnoses }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
+    const candidates = chains.filter(({ head, steps, slipEnd }) => sameDrug(head, fill) && fill.start > steps[steps.length - 1][0].start
       // A later fill names the day its slip was written: any slip in the chain, a renewal included.
       // Its institution and diagnoses are checked against that slip, not the chain's first.
       && (fill.refillOf ? steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && mayFill(member, fill, new Set(member.diagnoses)))
         // Only a slip's drug has later fills; any other record is its own prescription.
         // An order written as an acute course is a prescription of its own, not a fill.
-        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order) && mayFill(head, fill, diagnoses)))
+        // Its institution and diagnoses are checked against the slip whose period it starts in.
+        : slipEnd > head.fillEnd && fill.start <= slipEnd && !isAcute(fill.order)
+          && steps.flat().some(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start
+            && fill.start <= member.slipEnd && mayFill(member, fill, new Set(member.diagnoses)))))
     // A later fill that names the visit of its slip belongs to that slip; failing one, a fill from the
     // institution that wrote a slip belongs to it before another sharing a diagnosis.
     const chain = candidates.find(({ steps }) => !!fill.refillOf && !!fill.visit
       && steps.flat().some(member => !member.refillOf && member.written === fill.refillOf && member.visit === fill.visit))
       ?? candidates.find(({ head }) => !!fill.institution && head.institution === fill.institution) ?? candidates[0]
     if (!chain) {
-      chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd, diagnoses: new Set(fill.diagnoses) })
+      chains.push({ head: fill, steps: [[fill]], supplied: fill.fillEnd, slipEnd: fill.slipEnd })
       continue
     }
     // A fill picked up early adds its supply after what the earlier fills left.

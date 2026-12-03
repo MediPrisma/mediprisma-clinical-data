@@ -341,6 +341,17 @@ describe('a chronic slip and its later fills', () => {
     expect(inUse(resources, '2026-12-18')).toEqual(['renewal-fill'])
   })
 
+  it("checks another hospital's order against the slip whose period it falls in, not the first one", () => {
+    const icd = (code: string) => [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }]
+    const first = { ...structuredClone(cloudCopy), id: 'first', reasonCode: icd('I10') }
+    const renewal = { ...structuredClone(cloudCopy), id: 'renewal', authoredOn: '2026-11-20', reasonCode: icd('E11.9') }
+    const elsewhere = (code: string) => ({ ...structuredClone(cloudCopy), id: 'elsewhere', authoredOn: '2026-12-18', encounter: { reference: 'Encounter/other' },
+      requester: { display: '合成區域醫院' }, reasonCode: icd(code), courseOfTherapyType: undefined,
+      dispenseRequest: { expectedSupplyDuration: { value: 28, code: 'd' }, numberOfRepeatsAllowed: 0 } })
+    expect(inUse([visit, first, renewal, elsewhere('E11.9')], '2026-12-20')).toEqual(['elsewhere'])
+    expect(inUse([visit, first, renewal, elsewhere('I10')], '2026-12-20').sort()).toEqual(['elsewhere', 'renewal'])
+  })
+
   it("checks another hospital's later fill against the diagnoses of the slip it names, a renewal included", () => {
     const icd = (code: string) => [{ coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] }]
     const first = { ...structuredClone(cloudCopy), id: 'first', reasonCode: icd('I10') }
