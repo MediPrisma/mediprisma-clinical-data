@@ -106,16 +106,21 @@ function diagnosesOf(order: Resource, byReference: Map<string, Resource>): strin
 
 const isAcute = (order: Resource) => (order.courseOfTherapyType?.coding ?? []).some((coding: any) => coding?.code && coding.code !== 'continuous')
 
+// A slip: a record that wrote later fills, also when the source recorded its treatment end (the end then
+// limits the slip's own period, never what it says of its fills). A dispensing is not one.
+const isSlip = (member: Fill) => !member.refillOf
+  && (member.slipEnd > member.fillEnd || (chronicSlipFills(member.order, member.fillDays) ?? 1) > 1)
+
 // The chain's latest slip, with its copies.
 function latestSlips(steps: Fill[][]): Fill[] {
-  const slips = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd)
+  const slips = steps.flat().filter(isSlip)
   const latest = slips.reduce((day, member) => later(day, member.start), '')
   return slips.filter(member => member.start === latest)
 }
 
 // The latest slip of a chain whose period a record starts in, with its copies.
 function inEffect(steps: Fill[][], fill: Fill): Fill[] {
-  const covering = steps.flat().filter(member => !member.refillOf && member.slipEnd > member.fillEnd && member.start <= fill.start && fill.start <= member.slipEnd)
+  const covering = steps.flat().filter(member => isSlip(member) && member.start <= fill.start && fill.start <= member.slipEnd)
   const latest = covering.reduce((day, member) => later(day, member.start), '')
   return covering.filter(member => member.start === latest)
 }
