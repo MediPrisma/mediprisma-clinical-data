@@ -23,6 +23,8 @@
 
 0.4.1：健保藥典成分原文重複列出成分的品項不回填（All-right calcium：藥典兩次寫 VITAMIN A，院內記載 Vitamin D3），照舊未檢核；回填 124 個品名，共 1,099 個項目。
 
+0.5.0：慢箋的預計結束日算全部次數（28 天 × 3 = 84 天），不再過 28 天就當已用完（MediPrisma/mediprisma-clinical-data#25）。同一張慢箋之後的領藥接成一筆，不算重複用藥；換廠牌時看成分、含量、劑型是否都相同，他院開的同藥要就診 ICD-10 有相同才算領藥。新增 `medicationFillEnd`（單次用完日），送檢列用它，不重複加次數。
+
 | 模組 | 內容 | 原本在醫析 |
 | --- | --- | --- |
 | `medication/partition` | 處方與健保餘藥（IMUE0120）分開 | `features/clinical-summary/medications/utils/remaining-supply.ts` |
@@ -46,7 +48,7 @@
 醫析是公開 repo，公開建置不帶權杖，所以本套件不發到 GitHub Packages，而是附在 GitHub Release 上：
 
 ```
-npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.4.1/mediprisma-clinical-data-0.4.1.tgz
+npm install https://github.com/MediPrisma/mediprisma-clinical-data/releases/download/v0.5.0/mediprisma-clinical-data-0.5.0.tgz
 ```
 
 lockfile 會記下 tarball 的 integrity。`package.json` 的版本改成尚未發過的版本並合進 `main`，`release.yml` 就會建 tag 與 Release。
